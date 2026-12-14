@@ -4,25 +4,22 @@
                       (Postgres, SECURITY DEFINER: audit_log is
                       RLS-protected and this connection sets no
                       app.tenant_id, so a direct SELECT returns nothing)
-    Zitadel           who the actor is (audit_log stores the subject id,
-                      and Zitadel owns the name behind it)
+    principals        who the actor is (audit_log stores the subject id,
+                      and principals stores the last profile that subject
+                      was seen with)
 
-Zitadel is enrichment, not a dependency: if it is unreachable the log
-still answers, with actor_name=null.
+Neither can be unreachable on its own: both are one Postgres connection.
 """
-import asyncio
 import datetime
 import uuid
 
 from app.core.db import get_pool
 from app.core.pagination import Page, PageParams, build_page, cursor_args, total_of
-from app.integrations import zitadel
-from app.integrations.zitadel import OrgUser
 from app.modules.admin.activity.schemas import ActivityItem, ActivityStats
-from app.modules.user.tenants import get_org_ids
 
 _ACTIVITY = "SELECT * FROM admin_activity($1, $2, $3, $4, $5, $6, $7)"
 _STATS = "SELECT * FROM admin_activity_stats()"
+_PRINCIPALS = "SELECT sub, display_name, email FROM principals WHERE sub = ANY($1::text[])"
 
 
 async def list_activity(
@@ -35,10 +32,9 @@ async def list_activity(
 
     async with (await get_pool()).acquire() as conn:
         rows = await conn.fetch(_ACTIVITY, page.page_size + 1, *cursor_args(page.page_token), tenant_id, entity_type, q, since)
-        orgs = await _org_ids(conn, {row["tenant_id"] for row in rows})
+        names = await _actor_names(conn, {row["actor"] for row in rows})
 
-    names = await _actor_names(orgs)
-    named = [dict(row, actor_name=names.get((row["tenant_id"], row["actor"]))) for row in rows]
+    named = [dict(row, actor_name=names.get(row["actor"])) for row in rows]
     return build_page(named, page.page_size, ActivityItem), total_of(rows)
 
 
@@ -49,40 +45,14 @@ async def summary() -> ActivityStats:
         return ActivityStats.model_validate(dict(await conn.fetchrow(_STATS)))
 
 
-async def _org_ids(conn, tenant_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
-    """{tenant_id: zitadel_org_id} for the tenants this page names.
+async def _actor_names(conn, subjects: set[str]) -> dict[str, str]:
+    """{subject: display name} for the actors this page names.
 
-    tenants is the one table here with no RLS on it (init migration), so this is a
-    plain SELECT rather than another SECURITY DEFINER hop.
+    A subject with no principals row (deleted, or never authenticated) is simply absent and the
+    dashboard shows the bare subject id. No per-tenant fan-out: a principal is one person, whichever
+    tenant the event names.
     """
-    if not tenant_ids:
+    if not subjects:
         return {}
-    return await get_org_ids(conn, list(tenant_ids))
-
-
-async def _actor_names(orgs: dict[uuid.UUID, str]) -> dict[tuple[uuid.UUID, str], str]:
-    """{(tenant_id, subject): display name} for everyone in those orgs.
-
-    Keyed by tenant as well as subject because the same person can hold
-    accounts in several orgs, and it is that org's Zitadel that names them.
-    Failures are per-org and silent: `zitadel.list_org_users` already logs
-    them and answers {}, which leaves those rows with their subject id.
-    """
-    if not orgs:
-        return {}
-
-    semaphore = asyncio.Semaphore(zitadel.FANOUT_CONCURRENCY)
-    async with zitadel.client() as client:
-
-        async def one(org_id: str) -> dict[str, OrgUser]:
-            async with semaphore:
-                return await zitadel.list_org_users(client, org_id)
-
-        results = await asyncio.gather(*(one(org_id) for org_id in orgs.values()))
-
-    return {
-        (tenant_id, subject): user.display_name
-        for (tenant_id, _), users in zip(orgs.items(), results)
-        for subject, user in users.items()
-        if user.display_name
-    }
+    rows = await conn.fetch(_PRINCIPALS, list(subjects))
+    return {row["sub"]: row["display_name"] or row["email"] for row in rows if row["display_name"] or row["email"]}

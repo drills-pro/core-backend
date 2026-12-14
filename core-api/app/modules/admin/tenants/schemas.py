@@ -1,5 +1,7 @@
 """What the back-office tenant routes answer. Rows of a SQL function mirror its RETURNS TABLE
-(tests/architecture/test_admin_shapes.py fails when the two drift); Zitadel adds `status` and `owner`."""
+(tests/architecture/test_admin_shapes.py fails when the two drift); `status` is the tenant's own
+column translated into the back-office's vocabulary, and `owner` comes from admin_tenant_owners()
+joined onto the person `principals` knows."""
 import uuid
 from datetime import datetime
 
@@ -9,13 +11,33 @@ from app.core.authz import TenantStatus
 from app.core.enums import IdentityStatus
 from app.core.pagination import Page
 from app.core.tenant_settings import TenantSettings
-from app.integrations.zitadel import OrgOwner, OrgUser
 from app.modules.user.tenants import AdminTenantCreated, AdminTenantFull, AdminTenantRow
+
+
+class TenantOwner(BaseModel):
+    """The owner of one tenant: the subject, and the person principals knows behind it, if any."""
+
+    user_id: str
+    display_name: str | None
+    login_name: str | None
+
+
+class TenantMember(BaseModel):
+    """A row of admin_tenant_members(), with the person principals knows behind it."""
+
+    display_name: str | None
+    email: str | None
+    login_name: str | None
+    user_id: str
+    roles: list[str]
+    projects: list[str]
+    project_count: int
+    joined_at: datetime | None
 
 
 class TenantListItem(AdminTenantRow):
     status: IdentityStatus
-    owner: OrgOwner | None
+    owner: TenantOwner | None
 
 
 class TenantPage(BaseModel):
@@ -30,7 +52,7 @@ class CreatedTenant(AdminTenantCreated):
 
 class TenantDetail(AdminTenantFull):
     status: IdentityStatus
-    owner: OrgOwner | None
+    owner: TenantOwner | None
 
 
 class TenantsSummary(BaseModel):
@@ -55,16 +77,6 @@ class TenantProject(BaseModel):
     model_count: int
     model_name: str | None
     model_version: str | None
-
-
-class TenantMember(OrgUser):
-    """A row of admin_tenant_members(), with the person Zitadel knows behind it."""
-
-    user_id: str
-    roles: list[str]
-    projects: list[str]
-    project_count: int
-    joined_at: datetime | None
 
 
 class TenantDataset(BaseModel):

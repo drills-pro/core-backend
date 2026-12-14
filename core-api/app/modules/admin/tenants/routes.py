@@ -46,14 +46,12 @@ async def create_tenant(
 ):
     """Provision an organisation.
 
-    Three steps, in the order scripts/zitadel-bootstrap.sh does them by
-    hand: the Zitadel org, the tenant row that maps to it, and the Default
-    team every tenant is assumed to have (FR1 — project creation
-    falls back to it, so a tenant without one cannot hold a project).
+    Two steps, all Postgres: the tenant row, then the Default team every tenant is assumed to have
+    (FR1 — project creation falls back to it, so a tenant without one cannot hold a project).
 
-    `zitadel_org_id` adopts an org that already exists rather than making
-    a new one, which is the case the bootstrap script covers: the org came
-    first and only the platform-side mapping is missing.
+    `zitadel_org_id` maps an org that already exists rather than making a new one, which is the
+    case scripts/zitadel-bootstrap.sh covers: the org came first and only the platform-side mapping
+    is missing. Nothing here creates or provisions a Zitadel org.
 
     An `internal` tenant (staff testing on prod) gets the caller as its
     owner, since nobody else could act in it; other staff join by invitation.

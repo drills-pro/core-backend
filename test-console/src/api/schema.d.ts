@@ -645,14 +645,12 @@ export interface paths {
          * Create Tenant
          * @description Provision an organisation.
          *
-         *     Three steps, in the order scripts/zitadel-bootstrap.sh does them by
-         *     hand: the Zitadel org, the tenant row that maps to it, and the Default
-         *     team every tenant is assumed to have (FR1 - project creation
-         *     falls back to it, so a tenant without one cannot hold a project).
+         *     Two steps, all Postgres: the tenant row, then the Default team every tenant is assumed to have
+         *     (FR1 - project creation falls back to it, so a tenant without one cannot hold a project).
          *
-         *     `zitadel_org_id` adopts an org that already exists rather than making
-         *     a new one, which is the case the bootstrap script covers: the org came
-         *     first and only the platform-side mapping is missing.
+         *     `zitadel_org_id` maps an org that already exists rather than making a new one, which is the
+         *     case scripts/zitadel-bootstrap.sh covers: the org came first and only the platform-side mapping
+         *     is missing. Nothing here creates or provisions a Zitadel org.
          *
          *     An `internal` tenant (staff testing on prod) gets the caller as its
          *     owner, since nobody else could act in it; other staff join by invitation.
@@ -2576,6 +2574,7 @@ export interface components {
             name: string;
             /** Zitadel Org Id */
             zitadel_org_id: string | null;
+            status: components["schemas"]["IdentityStatus"];
             /** Plan Tier */
             plan_tier: string;
             /**
@@ -2583,7 +2582,6 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            status: components["schemas"]["IdentityStatus"];
         };
         /** CreatedWebhook */
         CreatedWebhook: {
@@ -3352,15 +3350,6 @@ export interface components {
          * @enum {string}
          */
         OfferStatus: "pending" | "expired";
-        /** OrgOwner */
-        OrgOwner: {
-            /** User Id */
-            user_id: string;
-            /** Display Name */
-            display_name: string | null;
-            /** Login Name */
-            login_name: string | null;
-        };
         /**
          * Outcome
          * @enum {string}
@@ -4303,6 +4292,7 @@ export interface components {
             name: string;
             /** Zitadel Org Id */
             zitadel_org_id: string | null;
+            status: components["schemas"]["IdentityStatus"];
             /** Plan Tier */
             plan_tier: string;
             /**
@@ -4314,12 +4304,11 @@ export interface components {
             project_count: number;
             /** Member Count */
             member_count: number;
-            status: components["schemas"]["IdentityStatus"];
-            owner: components["schemas"]["OrgOwner"] | null;
+            owner: components["schemas"]["TenantOwner"] | null;
         };
         /**
          * TenantMember
-         * @description A row of admin_tenant_members(), with the person Zitadel knows behind it.
+         * @description A row of admin_tenant_members(), with the person principals knows behind it.
          */
         TenantMember: {
             /** Display Name */
@@ -4328,7 +4317,6 @@ export interface components {
             email: string | null;
             /** Login Name */
             login_name: string | null;
-            status: components["schemas"]["IdentityStatus"];
             /** User Id */
             user_id: string;
             /** Roles */
@@ -4339,6 +4327,18 @@ export interface components {
             project_count: number;
             /** Joined At */
             joined_at: string | null;
+        };
+        /**
+         * TenantOwner
+         * @description The owner of one tenant: the subject, and the person principals knows behind it, if any.
+         */
+        TenantOwner: {
+            /** User Id */
+            user_id: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Login Name */
+            login_name: string | null;
         };
         /**
          * TenantProject
@@ -4765,6 +4765,7 @@ export interface components {
             name: string;
             /** Zitadel Org Id */
             zitadel_org_id: string | null;
+            status: components["schemas"]["IdentityStatus"];
             /** Plan Tier */
             plan_tier: string;
             /**
@@ -4781,8 +4782,7 @@ export interface components {
             dataset_count: number;
             /** Model Count */
             model_count: number;
-            status: components["schemas"]["IdentityStatus"];
-            owner: components["schemas"]["OrgOwner"] | null;
+            owner: components["schemas"]["TenantOwner"] | null;
         };
         /** Member */
         app__modules__user__projects__schemas__Member: {

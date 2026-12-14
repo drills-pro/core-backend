@@ -1,4 +1,4 @@
-"""Suspending a tenant flips tenants.status, which require() then enforces; Zitadel is optional."""
+"""Suspending a tenant flips tenants.status, which require() then enforces; it is a Postgres write."""
 import uuid
 from types import SimpleNamespace
 
@@ -41,11 +41,6 @@ class TenantsConn(FakeConn):
 
 @pytest.fixture
 def world(monkeypatch, dev_headers):
-    calls = []
-
-    async def set_org_state(client, org_id, active):
-        calls.append((org_id, active))
-
     def build(org_id, status=TenantStatus.ACTIVE):
         conn = TenantsConn({"status": status}, org_id)
 
@@ -53,7 +48,6 @@ def world(monkeypatch, dev_headers):
             return SimpleNamespace(acquire=lambda: TenantCtx(conn))
 
         monkeypatch.setattr(service, "get_pool", get_pool)
-        monkeypatch.setattr(service.zitadel, "set_org_state", set_org_state)
         patch_tenant_conn(monkeypatch, conn)
         app = FastAPI()
         problem.install(app)
@@ -64,7 +58,7 @@ def world(monkeypatch, dev_headers):
         async def gated(ctx: AuthzContext = Depends(require(Action.TENANT_ADMIN))):
             return {}
 
-        return TestClient(app, headers={"X-Tenant-Id": str(TENANT), "X-User-Id": "u1"}), calls
+        return TestClient(app, headers={"X-Tenant-Id": str(TENANT), "X-User-Id": "u1"})
 
     return build
 
@@ -74,35 +68,32 @@ def _set(client, status):
 
 
 def test_suspend_then_reactivate_gates_require(world):
-    client, calls = world("org-1")
+    client = world("org-1")
     assert client.get("/tenant-admin").status_code == 200
     assert _set(client, "suspended").json() == {"status": "suspended"}
     r = client.get("/tenant-admin")
     assert (r.status_code, r.json()["code"]) == (403, "tenant_suspended")
     assert _set(client, "active").status_code == 200
     assert client.get("/tenant-admin").status_code == 200
-    assert calls == [("org-1", False), ("org-1", True)]
 
 
 def test_tenant_without_zitadel_org_can_be_suspended(world):
-    client, calls = world(None)
+    client = world(None)
     assert _set(client, "suspended").status_code == 200
     assert client.get("/tenant-admin").status_code == 403
-    assert calls == []
 
 
 def test_a_pending_delete_tenant_is_not_moved_back(world):
-    client, calls = world("org-1", TenantStatus.PENDING_DELETE)
+    client = world("org-1", TenantStatus.PENDING_DELETE)
     for status in (TenantStatus.ACTIVE, TenantStatus.SUSPENDED):
         r = _set(client, status)
         assert (r.status_code, r.json()["code"]) == (409, TenantProblem.PENDING_DELETE)
     r = client.get("/tenant-admin")
     assert (r.status_code, r.json()["code"]) == (403, TenantProblem.PENDING_DELETE)  # still pending; the owner can restore it
-    assert calls == []  # Zitadel is left alone too
 
 
 def test_admin_create_project_rejects_reserved_task_type(world):
-    client, _ = world("org-1")
+    client = world("org-1")
     r = client.post(
         f"/v1/admin/tenants/{TENANT}/projects",
         json={"name": "x", "task_type": TaskType.TEXT_GENERATION},

@@ -15,10 +15,10 @@ TENANT_COLUMN = "tenant_id"
 TENANT_GUC = "app.tenant_id"  # what TenantConn sets for each request and every policy reads
 ISOLATION = re.compile(rf"{TENANT_COLUMN}\s*=\s*current_setting\(\s*'{re.escape(TENANT_GUC)}'")
 # Tables with no tenant_id, so no RLS, on purpose. Each says why in the header of the migration that creates it:
-# tenants is the root; principals, tenant_create_keys and rate_limits are used before a tenant exists; the rest is
-# platform data that only the /v1/admin routes write.
+# tenants is the root; principals, tenant_create_keys and rate_limits are used before a tenant exists; platform_admins
+# is the operator list the /v1/admin gate reads; the rest is platform data that only the /v1/admin routes write.
 UNSCOPED = frozenset({
-    "tenants", "principals", "tenant_create_keys", "rate_limits", "job_packages", "plan_limits", "task_presets", "task_types", "model_catalog",
+    "tenants", "principals", "tenant_create_keys", "rate_limits", "platform_admins", "job_packages", "plan_limits", "task_presets", "task_types", "model_catalog",
     "job_package_audit", "task_bundle_settings", "admin_audit",
 })
 

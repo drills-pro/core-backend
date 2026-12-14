@@ -12,8 +12,8 @@ from app.core.pagination import PageParams
 from app.modules.user.tenants import (
     admin_detail,
     admin_list,
-    admin_org_ids,
     admin_platform_stats,
+    admin_status_counts,
     insert_admin_tenant,
     merge_settings,
     set_status,
@@ -21,7 +21,7 @@ from app.modules.user.tenants import (
 from tests.support import FakeConn
 
 TENANT = uuid.uuid4()
-BASE = {"id": TENANT, "name": "Acme", "zitadel_org_id": "o1", "plan_tier": "free", "created_at": datetime.datetime(2026, 1, 1)}
+BASE = {"id": TENANT, "name": "Acme", "zitadel_org_id": "o1", "status": TenantStatus.ACTIVE, "plan_tier": "free", "created_at": datetime.datetime(2026, 1, 1)}
 COUNTS = {"project_count": 2, "member_count": 3}
 
 
@@ -33,8 +33,9 @@ def test_admin_list_rows_are_typed_and_filters_are_passed_through():
     assert conn.calls[0][1] == ([TENANT],)  # no cursor on the first page
 
 
-def test_org_ids_and_platform_stats():
-    assert asyncio.run(admin_org_ids(FakeConn(rowset=[{"zitadel_org_id": "o1"}, {"zitadel_org_id": None}]))) == ["o1", None]
+def test_status_counts_and_platform_stats():
+    counts = asyncio.run(admin_status_counts(FakeConn(rowset=[{"status": "active", "count": 2}, {"status": "suspended", "count": 1}])))
+    assert counts == {"active": 2, "suspended": 1}
     assert asyncio.run(admin_platform_stats(FakeConn(row={"tenant_count": 1}))) == {"tenant_count": 1}
 
 

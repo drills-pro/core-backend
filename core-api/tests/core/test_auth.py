@@ -438,3 +438,42 @@ def test_userinfo_and_sign_in_are_spans(monkeypatch, spans):
     assert failed.status.status_code is StatusCode.ERROR
     assert upsert.name == AuthSpan.UPSERT_PRINCIPAL
     assert upsert.attributes[AuthAttribute.EVENT] == AuthEvent.SIGN_UP
+
+
+# --- JWKS disk cache: the one path a Zitadel outage depends on -------------------------------------------------
+
+
+def _jwks_client(monkeypatch, tmp_path):
+    path = tmp_path / "jwks.json"
+    monkeypatch.setattr(auth, "_jwks_cache_file", lambda url: str(path))
+    return auth._TracedJWKClient("https://idp.example/oauth/v2/keys"), path
+
+
+def _idp_down(monkeypatch):
+    def raise_down(self):
+        raise OSError("idp down")
+
+    monkeypatch.setattr(auth.PyJWKClient, "fetch_data", raise_down)
+
+
+def test_jwks_fetch_falls_back_to_the_cached_keys(monkeypatch, tmp_path):
+    client, path = _jwks_client(monkeypatch, tmp_path)
+    keys = {"keys": [{"kid": "k1", "kty": "RSA"}]}
+    auth._write_jwks_cache(str(path), keys)
+    _idp_down(monkeypatch)
+    assert client.fetch_data() == keys
+
+
+def test_jwks_fetch_without_a_cache_still_raises(monkeypatch, tmp_path):
+    client, _ = _jwks_client(monkeypatch, tmp_path)
+    _idp_down(monkeypatch)
+    with pytest.raises(OSError):
+        client.fetch_data()
+
+
+def test_jwks_cache_older_than_the_limit_is_not_trusted(monkeypatch, tmp_path):
+    client, path = _jwks_client(monkeypatch, tmp_path)
+    path.write_text('{"fetched_at": 0, "keys": [{"kid": "old"}]}')
+    _idp_down(monkeypatch)
+    with pytest.raises(OSError):
+        client.fetch_data()

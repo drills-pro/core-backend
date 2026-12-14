@@ -1,55 +1,55 @@
-"""/v1/admin/activity: the audit rows from Postgres, the actor's name from each tenant's Zitadel org."""
+"""/v1/admin/activity: the audit rows from Postgres, the actor's name from the global principals row."""
 import datetime
 import uuid
-
-import httpx
 
 from tests.modules.admin.conftest import AdminConn
 
 T1, T2 = uuid.uuid4(), uuid.uuid4()
 NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
 URL = "/v1/admin/activity"
-USER_SEARCH = "/management/v1/users/_search"
-USERS = {
-    "o1": {"result": [{"id": "sub", "preferredLoginName": "ann@x", "human": {"profile": {"displayName": "Ann"}}}]},
-    "o2": {"result": [{"id": "sub", "preferredLoginName": "bob@x"}, {"id": "nameless", "state": "USER_STATE_ACTIVE"}]},
-}
 
 
-def event(tenant, actor, total=3):
+def event(tenant, actor):
     return dict(id=uuid.uuid4(), tenant_id=tenant, tenant_name="T", project_id=None, project_name=None, actor=actor,
-                action="create", entity_type="project", entity_id=None, created_at=NOW, total=total)
+                action="create", entity_type="project", entity_id=None, created_at=NOW, total=3)
 
 
-def conn_with(*events):
+def conn_with(*events, principals=()):
     return AdminConn(fetches={
         "admin_activity(": list(events),
-        "FROM tenants WHERE id = ANY": [{"id": T1, "zitadel_org_id": "o1"}, {"id": T2, "zitadel_org_id": "o2"}],
+        "FROM principals": list(principals),
     })
 
 
-def test_rows_get_the_actor_name_from_their_own_tenants_org(admin, zitadel_stub):
-    # the same subject is a different account, with a different name, in each org
-    zitadel_stub.routes[USER_SEARCH] = lambda request: (200, USERS[request.headers["x-zitadel-orgid"]])
-    res = admin(conn_with(event(T1, "sub"), event(T2, "sub"), event(T1, "stranger"))).get(URL)
+def person(sub, name="Ann", email="ann@mail"):
+    return {"sub": sub, "display_name": name, "email": email}
+
+
+def test_rows_get_the_actor_name_from_principals(admin):
+    res = admin(conn_with(event(T1, "sub"), event(T2, "sub"), event(T1, "stranger"), principals=[person("sub")])).get(URL)
     assert res.status_code == 200
-    assert [r["actor_name"] for r in res.json()["items"]] == ["Ann", "bob@x", None]
+    assert [r["actor_name"] for r in res.json()["items"]] == ["Ann", "Ann", None]
     assert res.headers["X-Total-Count"] == "3"
 
 
-def test_the_log_still_answers_when_zitadel_is_down(admin, zitadel_stub):
-    zitadel_stub.routes[USER_SEARCH] = httpx.ConnectError("down")
-    res = admin(conn_with(event(T1, "sub"))).get(URL)
+def test_a_principal_without_a_name_falls_back_to_the_email(admin):
+    conn = conn_with(event(T1, "sub"), principals=[{"sub": "sub", "display_name": None, "email": "sub@mail"}])
+    assert admin(conn).get(URL).json()["items"][0]["actor_name"] == "sub@mail"
+
+
+def test_a_deleted_or_never_seen_actor_keeps_the_bare_subject(admin):
+    res = admin(conn_with(event(T1, "gone"), principals=[])).get(URL)
     assert res.status_code == 200 and res.json()["items"][0]["actor_name"] is None
 
 
-def test_an_empty_match_reports_zero_and_never_calls_zitadel(admin, zitadel_stub):
-    res = admin(AdminConn(fetches={"admin_activity(": []})).get(URL, params={"q": "nothing"})
+def test_an_empty_match_reports_zero_and_never_asks_principals(admin):
+    conn = AdminConn(fetches={"admin_activity(": []})
+    res = admin(conn).get(URL, params={"q": "nothing"})
     assert (res.json(), res.headers["X-Total-Count"]) == ({"items": [], "next_page_token": None}, "0")
-    assert zitadel_stub.requests == []
+    assert [sql for sql, _ in conn.calls] == [conn.calls[0][0]]  # only the activity query
 
 
-def test_filters_reach_the_query_and_days_becomes_a_since_cutoff(admin, zitadel_stub):
+def test_filters_reach_the_query_and_days_becomes_a_since_cutoff(admin):
     conn = conn_with()
     before = datetime.datetime.now(datetime.timezone.utc)
     admin(conn).get(URL, params={"q": "bob", "tenant_id": str(T1), "entity_type": "project", "days": 7, "page_size": 5})

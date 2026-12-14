@@ -1086,9 +1086,9 @@
           "id",
           "name",
           "zitadel_org_id",
+          "status",
           "plan_tier",
-          "created_at",
-          "status"
+          "created_at"
         ],
         "title": "CreatedTenant",
         "type": "object"
@@ -3111,43 +3111,6 @@
         ],
         "title": "OfferStatus",
         "type": "string"
-      },
-      "OrgOwner": {
-        "properties": {
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "login_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Login Name"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id",
-          "display_name",
-          "login_name"
-        ],
-        "title": "OrgOwner",
-        "type": "object"
       },
       "Outcome": {
         "enum": [
@@ -5548,7 +5511,7 @@
           "owner": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/OrgOwner"
+                "$ref": "#/components/schemas/TenantOwner"
               },
               {
                 "type": "null"
@@ -5582,18 +5545,18 @@
           "id",
           "name",
           "zitadel_org_id",
+          "status",
           "plan_tier",
           "created_at",
           "project_count",
           "member_count",
-          "status",
           "owner"
         ],
         "title": "TenantListItem",
         "type": "object"
       },
       "TenantMember": {
-        "description": "A row of admin_tenant_members(), with the person Zitadel knows behind it.",
+        "description": "A row of admin_tenant_members(), with the person principals knows behind it.",
         "properties": {
           "display_name": {
             "anyOf": [
@@ -5658,9 +5621,6 @@
             "title": "Roles",
             "type": "array"
           },
-          "status": {
-            "$ref": "#/components/schemas/IdentityStatus"
-          },
           "user_id": {
             "title": "User Id",
             "type": "string"
@@ -5670,7 +5630,6 @@
           "display_name",
           "email",
           "login_name",
-          "status",
           "user_id",
           "roles",
           "projects",
@@ -5678,6 +5637,44 @@
           "joined_at"
         ],
         "title": "TenantMember",
+        "type": "object"
+      },
+      "TenantOwner": {
+        "description": "The owner of one tenant: the subject, and the person principals knows behind it, if any.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "login_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "login_name"
+        ],
+        "title": "TenantOwner",
         "type": "object"
       },
       "TenantProject": {
@@ -6718,7 +6715,7 @@
           "owner": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/OrgOwner"
+                "$ref": "#/components/schemas/TenantOwner"
               },
               {
                 "type": "null"
@@ -6755,6 +6752,7 @@
           "id",
           "name",
           "zitadel_org_id",
+          "status",
           "plan_tier",
           "created_at",
           "project_count",
@@ -6762,7 +6760,6 @@
           "settings",
           "dataset_count",
           "model_count",
-          "status",
           "owner"
         ],
         "title": "TenantDetail",
@@ -10080,7 +10077,7 @@
         ]
       },
       "post": {
-        "description": "Provision an organisation.\n\nThree steps, in the order scripts/zitadel-bootstrap.sh does them by\nhand: the Zitadel org, the tenant row that maps to it, and the Default\nteam every tenant is assumed to have (FR1 \u2014 project creation\nfalls back to it, so a tenant without one cannot hold a project).\n\n`zitadel_org_id` adopts an org that already exists rather than making\na new one, which is the case the bootstrap script covers: the org came\nfirst and only the platform-side mapping is missing.\n\nAn `internal` tenant (staff testing on prod) gets the caller as its\nowner, since nobody else could act in it; other staff join by invitation.",
+        "description": "Provision an organisation.\n\nTwo steps, all Postgres: the tenant row, then the Default team every tenant is assumed to have\n(FR1 \u2014 project creation falls back to it, so a tenant without one cannot hold a project).\n\n`zitadel_org_id` maps an org that already exists rather than making a new one, which is the\ncase scripts/zitadel-bootstrap.sh covers: the org came first and only the platform-side mapping\nis missing. Nothing here creates or provisions a Zitadel org.\n\nAn `internal` tenant (staff testing on prod) gets the caller as its\nowner, since nobody else could act in it; other staff join by invitation.",
         "operationId": "create_tenant_v1_admin_tenants_post",
         "parameters": [
           {

@@ -6,7 +6,7 @@ from app.modules.user.tenants.schemas import AdminTenantCreated
 _INSERT = "INSERT INTO tenants (id, name, slug) VALUES ($1, $2, $3) RETURNING slug"
 _ADMIN_INSERT = (
     "INSERT INTO tenants (zitadel_org_id, name, plan_tier) VALUES ($1, $2, $3) "
-    "RETURNING id, name, zitadel_org_id, plan_tier, created_at"
+    "RETURNING id, name, zitadel_org_id, status, plan_tier, created_at"
 )
 _UPDATE_SETTINGS = "UPDATE tenants SET settings = settings || $2::jsonb WHERE id = $1 RETURNING settings"
 
@@ -16,7 +16,7 @@ async def insert_tenant(conn, tenant_id: uuid.UUID, name: str, slug: str | None)
     return await conn.fetchval(_INSERT, tenant_id, name, slug)
 
 
-async def insert_admin_tenant(conn, zitadel_org_id: str, name: str, plan_tier: str) -> AdminTenantCreated:
+async def insert_admin_tenant(conn, zitadel_org_id: str | None, name: str, plan_tier: str) -> AdminTenantCreated:
     """Raises asyncpg.UniqueViolationError when the org is already mapped to a tenant."""
     return AdminTenantCreated.model_validate(dict(await conn.fetchrow(_ADMIN_INSERT, zitadel_org_id, name, plan_tier)))
 

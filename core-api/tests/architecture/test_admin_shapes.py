@@ -1,15 +1,15 @@
 """Each response model built from a SQL function's rows has exactly that function's columns.
 
 The function's newest definition across migrations/*.sql is the source of truth: a migration that adds, drops or
-renames a column fails here until the model follows it. Fields the service adds on top (Zitadel's, say) are named
-per model; `total` is the pager's count(*) OVER (), never part of a row. No database: the migrations are read as text.
+renames a column fails here until the model follows it. Fields the service adds on top (the person behind a
+subject, say) are named per model; `total` is the pager's count(*) OVER (), never part of a row. No database: the
+migrations are read as text.
 """
 import re
 from pathlib import Path
 
 import pytest
 
-from app.integrations.zitadel import OrgUser
 from app.modules.admin.activity.schemas import ActivityItem, ActivityStats
 from app.modules.admin.models.constants import ModelStatus
 from app.modules.admin.models.schemas import AdminModel, AdminModelVersion, ModelStats
@@ -59,7 +59,7 @@ def _definitions(sql: str):
 
 SHAPES = {
     "admin_tenant_projects": (TenantProject, set()),
-    "admin_tenant_members": (TenantMember, set(OrgUser.model_fields)),
+    "admin_tenant_members": (TenantMember, {"display_name", "email", "login_name"}),
     "admin_tenant_datasets": (TenantDataset, set()),
     "admin_activity": (ActivityItem, {"actor_name"}),
     "admin_activity_stats": (ActivityStats, set()),

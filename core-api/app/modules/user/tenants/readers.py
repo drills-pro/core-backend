@@ -9,15 +9,14 @@ from app.modules.user.tenants.schemas import AdminTenantFull, AdminTenantOrg, Ad
 _PLAN_TIER = "SELECT plan_tier FROM tenants WHERE id = $1"
 _REF = "SELECT id, name, slug FROM tenants WHERE id = $1"
 _SLUG_TAKEN = "SELECT true FROM tenants WHERE slug = $1"
-_ORG_IDS = "SELECT id, zitadel_org_id FROM tenants WHERE id = ANY($1::uuid[])"
 _ADMIN_ORGS = (
-    "SELECT id, zitadel_org_id FROM tenants "
+    "SELECT id, zitadel_org_id, status FROM tenants "
     "WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%') "
     # Internal (staff test) tenants show only when that tier is asked for by name.
     "AND (plan_tier = $2 OR ($2::text IS NULL AND plan_tier <> $3))"
 )
 _ADMIN_LIST = (
-    "SELECT t.id, t.name, t.zitadel_org_id, t.plan_tier, t.created_at, "
+    "SELECT t.id, t.name, t.zitadel_org_id, t.status, t.plan_tier, t.created_at, "
     "       s.project_count, s.member_count "
     "FROM tenants t "
     # LATERAL so the counters run for the rows of this page,
@@ -25,10 +24,14 @@ _ADMIN_LIST = (
     "JOIN LATERAL admin_tenant_stats(ARRAY[t.id]) s ON true "
     "WHERE t.id = ANY($1) "
 )
-_ADMIN_ALL_ORG_IDS = "SELECT zitadel_org_id FROM tenants WHERE plan_tier <> $1"
+_ADMIN_STATUS_COUNTS = (
+    "SELECT status, count(*) AS count FROM tenants "
+    # Internal tenants are outside the back-office's totals, as in the listing.
+    "WHERE plan_tier <> $1 GROUP BY status"
+)
 _ADMIN_PLATFORM_STATS = "SELECT * FROM admin_platform_stats()"
 _ADMIN_DETAIL = (
-    "SELECT t.id, t.name, t.zitadel_org_id, t.plan_tier, t.created_at, t.settings, "
+    "SELECT t.id, t.name, t.zitadel_org_id, t.status, t.plan_tier, t.created_at, t.settings, "
     "       s.project_count, s.member_count, s.dataset_count, s.model_count "
     "FROM tenants t "
     "JOIN LATERAL admin_tenant_detail_stats(t.id) s ON true "
@@ -51,15 +54,9 @@ async def slug_taken(conn, slug: str) -> bool:
     return bool(await conn.fetchval(_SLUG_TAKEN, slug))
 
 
-async def get_org_ids(conn, tenant_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
-    """{tenant_id: zitadel_org_id}. tenants has no RLS (init migration), so this is a plain SELECT."""
-    rows = await conn.fetch(_ORG_IDS, tenant_ids)
-    return {row["id"]: row["zitadel_org_id"] for row in rows}
-
-
 async def admin_orgs(conn, q: str | None, plan_tier: str | None) -> list[AdminTenantOrg]:
-    """Every tenant the back-office listing's filters keep, as (id, Zitadel org). No plan_tier leaves internal tenants
-    out. Ids only: the org's status lives in Zitadel, so the listing narrows by it before it pages."""
+    """Every tenant the back-office listing's filters keep, as (id, Zitadel org, status). No plan_tier leaves internal
+    tenants out. Ids only: the status filter runs before the page is cut."""
     rows = await conn.fetch(_ADMIN_ORGS, q, plan_tier, PlanTier.INTERNAL)
     return [AdminTenantOrg.model_validate(dict(row)) for row in rows]
 
@@ -73,9 +70,9 @@ async def admin_list(conn, tenant_ids: list[uuid.UUID], page: PageParams) -> Pag
     return build_page(rows, page.page_size, AdminTenantRow)
 
 
-async def admin_org_ids(conn) -> list[str | None]:
-    """The zitadel_org_id of every customer tenant, internal ones left out (None for one created without an org)."""
-    return [row["zitadel_org_id"] for row in await conn.fetch(_ADMIN_ALL_ORG_IDS, PlanTier.INTERNAL)]
+async def admin_status_counts(conn) -> dict[str, int]:
+    """{tenant status: count} over every customer tenant, internal ones left out."""
+    return {row["status"]: row["count"] for row in await conn.fetch(_ADMIN_STATUS_COUNTS, PlanTier.INTERNAL)}
 
 
 async def admin_platform_stats(conn) -> dict:

@@ -1,47 +1,40 @@
-"""The back-office's view of tenants, assembled from the three systems that each own part of one:
+"""The back-office's view of tenants, assembled from Postgres alone:
 
-    tenants          name, plan tier, created_at      (Postgres, no RLS —
-                     core_app has a plain GRANT SELECT, init migration)
-    admin_tenant_stats()  project/member counts       (Postgres, SECURITY
-                     DEFINER: those tables *are* RLS-protected and this
-                     connection sets no app.tenant_id, so a direct COUNT
-                     would return 0 for everyone — admin_tenant_stats())
-    Zitadel          owner and active/suspended       (the org is the
-                     source of truth for both, req/02 FR2)
+    tenants          name, plan tier, status, created_at      (no RLS — core_app has a plain GRANT SELECT)
+    admin_tenant_*() counters, the owner and the members      (SECURITY DEFINER: project_members,
+                     tenant_members and audit_log are RLS-protected and this connection sets no app.tenant_id)
+    principals       the person behind a subject              (no RLS)
 
-Zitadel is enrichment, not a dependency: if it is unreachable the reads
-still answer, with owner=null and status="unknown".
+Zitadel still authenticates people, but it is not read here. Provisioning, suspension, listing and
+membership are platform facts now, so every read answers while the IdP is down and POST
+/v1/admin/tenants no longer has to write two systems it cannot transact across.
 
-The writes act *as* the tenant where its rows are RLS-protected: through
-TenantConn, the same connection a user of that tenant would get, so a
-mistyped id fails the insert instead of landing a row in the wrong tenant.
+The writes act *as* the tenant where its rows are RLS-protected: through TenantConn, the same
+connection a user of that tenant would get, so a mistyped id fails the insert instead of landing a
+row in the wrong tenant.
 """
-import asyncio
 import collections
-import logging
 import uuid
 from http import HTTPStatus
 
 import asyncpg
-import httpx
 
 from app.core import admin_audit, task_types
-from app.core.authz import TenantRole, TenantStatus
+from app.core.authz import TenantRole
 from app.core.db import get_pool
-from app.core.enums import AdminAuditAction, AdminAuditEntity, IdentityStatus, PlanTier, TaskType
+from app.core.enums import AdminAuditAction, AdminAuditEntity, PlanTier, TaskType
 from app.core.pagination import Page, PageParams
 from app.core.problem import Problem, not_found
 from app.core.tenant_conn import TenantConn
 from app.core.tenant_settings import TenantSettings
-from app.integrations import zitadel
-from app.integrations.zitadel import OrgOwner
-from app.modules.admin.tenants.constants import ORG_STATUSES, ProblemCode
+from app.modules.admin.tenants.constants import IDENTITY_TO_STATUS, ORG_STATUSES, STATUS_TO_IDENTITY, ProblemCode
 from app.modules.admin.tenants.schemas import (
     CreatedTenant,
     TenantDataset,
     TenantDetail,
     TenantListItem,
     TenantMember,
+    TenantOwner,
     TenantPage,
     TenantProject,
     TenantSettingsOut,
@@ -53,78 +46,73 @@ from app.modules.user import tenants as tenants_ctx
 from app.modules.user.projects import CreatedProject
 from app.modules.user.tenant_members import add_member
 
-logger = logging.getLogger(__name__)
-
 _TENANT_PROJECTS = "SELECT * FROM admin_tenant_projects($1)"
 _TENANT_MEMBERS = "SELECT * FROM admin_tenant_members($1)"
 _TENANT_DATASETS = "SELECT * FROM admin_tenant_datasets($1)"
+_TENANT_OWNERS = "SELECT * FROM admin_tenant_owners($1)"
+_PRINCIPALS = "SELECT sub, display_name, email FROM principals WHERE sub = ANY($1::text[])"
 
 
-def _zitadel_refused(error: httpx.HTTPStatusError) -> Problem:
-    """Zitadel's own refusal, at the status the caller should see.
-
-    Its message says what happened — the org name is taken, the org is
-    already deactivated, it doesn't exist — better than anything this
-    layer could infer from a status code.
-    """
-    try:
-        detail = error.response.json().get("message", error.response.text)
-    except ValueError:
-        detail = error.response.text
-    status = HTTPStatus.CONFLICT if error.response.status_code < HTTPStatus.INTERNAL_SERVER_ERROR else HTTPStatus.BAD_GATEWAY
-    return Problem(status, ProblemCode.ZITADEL_REFUSED, detail)
+async def _owners(conn, tenant_ids: list[uuid.UUID]) -> dict[uuid.UUID, TenantOwner]:
+    """{tenant_id: owner} for the tenants asked about; a tenant with no owner row is simply absent."""
+    if not tenant_ids:
+        return {}
+    rows = await conn.fetch(_TENANT_OWNERS, tenant_ids)
+    return {
+        row["tenant_id"]: TenantOwner(user_id=row["user_id"], display_name=row["display_name"], login_name=row["email"])
+        for row in rows
+    }
 
 
-def _zitadel_unreachable(error: Exception) -> Problem:
-    return Problem(HTTPStatus.BAD_GATEWAY, ProblemCode.ZITADEL_UNREACHABLE, f"zitadel unreachable: {error}")
+async def _people(conn, subjects: set[str]) -> dict[str, dict]:
+    """{subject: {display_name, email}} for everyone this page names."""
+    if not subjects:
+        return {}
+    return {row["sub"]: dict(row) for row in await conn.fetch(_PRINCIPALS, list(subjects))}
 
 
-async def _owners(client: httpx.AsyncClient, org_ids: list[str | None]) -> list[OrgOwner | None]:
-    semaphore = asyncio.Semaphore(zitadel.FANOUT_CONCURRENCY)
-
-    async def one(org_id: str | None):
-        async with semaphore:
-            return await zitadel.get_org_owner(client, org_id)
-
-    return await asyncio.gather(*(one(org_id) for org_id in org_ids))
+def _member(row, person: dict | None) -> TenantMember:
+    """A membership row plus the person behind it; a subject principals has never seen keeps the row, nameless."""
+    email = person.get("email") if person else None
+    return TenantMember(
+        **dict(row),
+        display_name=(person.get("display_name") or email) if person else None,
+        email=email,
+        login_name=email or row["user_id"],
+    )
 
 
 async def list_page(q: str | None, plan_tier: str | None, status: str | None, page: PageParams) -> TenantPage:
-    """One keyset page of every tenant, newest last, filtered on name, plan and (before the page is cut) Zitadel status.
+    """One keyset page of every tenant, newest last, filtered on name, plan and status.
 
-    The org's status lives in Zitadel, so the filtered set's ids and orgs are read first, the status filter narrows
-    them, and the page (with its counters) is a keyset query over what is left. The ids are all that is held for the
-    whole set; the rows and Zitadel owners are fetched for the page only."""
+    The whole filtered set's (id, status) is read first, the status filter narrows it, and the page
+    (with its counters) is a keyset query over what is left. The ids are all that is held for the
+    whole set; rows and owners are fetched for the page only."""
     async with (await get_pool()).acquire() as conn:
         orgs = await tenants_ctx.admin_orgs(conn, q, plan_tier)
-
-    async with zitadel.client() as client:
-        org_states = await zitadel.list_org_states(client)
-        states = {org.id: org_states.get(org.zitadel_org_id, IdentityStatus.UNKNOWN) for org in orgs}
         # Before the status filter, so a status-filtered request still knows
         # what the other tabs hold and a back-office UI doesn't have to ask
         # three times to label them.
-        status_counts = collections.Counter(states.values())
-        wanted = [tenant_id for tenant_id, s in states.items() if status is None or s == status]
-
-        async with (await get_pool()).acquire() as conn:
-            rows = await tenants_ctx.admin_list(conn, wanted, page)
-        owners = await _owners(client, [row.zitadel_org_id for row in rows.items])
-    items = [TenantListItem(**row.model_dump(), status=states[row.id], owner=o) for row, o in zip(rows.items, owners)]
+        status_counts = collections.Counter(STATUS_TO_IDENTITY[org.status] for org in orgs)
+        wanted = [org.id for org in orgs if status is None or STATUS_TO_IDENTITY[org.status] == status]
+        rows = await tenants_ctx.admin_list(conn, wanted, page)
+        owners = await _owners(conn, [row.id for row in rows.items])
+    items = [
+        TenantListItem(**{**row.model_dump(), "status": STATUS_TO_IDENTITY[row.status], "owner": owners.get(row.id)})
+        for row in rows.items
+    ]
     return TenantPage(
         page=Page(items=items, next_page_token=rows.next_page_token), total=len(wanted), status_counts=status_counts
     )
 
 
 async def create_tenant(name: str, plan_tier: str, zitadel_org_id: str | None, actor: str) -> CreatedTenant:
-    """The Zitadel org (unless one is adopted), the tenant row that maps to it, and its Default team.
+    """The tenant row and its Default team — Postgres only.
 
-    Zitadel and Postgres cannot be written in one transaction. The org
-    goes first, because a tenant row pointing at an org that does not
-    exist is the worse half-state — every listing would show it as
-    "unknown" forever. If the row then fails to land, an org this request
-    created is deleted again on the way out; an adopted one is left alone,
-    since it was not this request's to remove.
+    `zitadel_org_id` maps a legacy org that already exists; it is never created here. The row and
+    the team are still two transactions (teams is RLS-protected and needs the tenant's own
+    connection), so a failed team insert can leave a tenant without one. That is visible and
+    repairable from the back-office, unlike an org that exists with no tenant mapping it.
     """
     name = name.strip()
     if not name:
@@ -133,31 +121,12 @@ async def create_tenant(name: str, plan_tier: str, zitadel_org_id: str | None, a
         tiers = tuple(t.value for t in PlanTier)
         raise Problem(HTTPStatus.BAD_REQUEST, ProblemCode.INVALID_PLAN_TIER, f"plan_tier must be one of {tiers}")
 
-    async with zitadel.client() as client:
-        adopted = zitadel_org_id is not None
-        if not adopted:
-            try:
-                zitadel_org_id = await zitadel.create_org(client, name)
-            except httpx.HTTPStatusError as error:
-                raise _zitadel_refused(error) from error
-            except (httpx.HTTPError, OSError) as error:
-                raise _zitadel_unreachable(error) from error
-
-        try:
-            tenant = await _insert_tenant(zitadel_org_id, name, plan_tier, actor)
-        except Exception:
-            if not adopted:
-                await _discard_org(client, zitadel_org_id)
-            raise
-
-    # A freshly created org is active, and an adopted one is whatever
-    # Zitadel already says it is — but that is one more round trip for a
-    # value the caller is about to read from the listing anyway.
-    return CreatedTenant(**tenant.model_dump(), status=IdentityStatus.UNKNOWN if adopted else IdentityStatus.ACTIVE)
+    tenant = await _insert_tenant(zitadel_org_id, name, plan_tier, actor)
+    return CreatedTenant(**{**tenant.model_dump(), "status": STATUS_TO_IDENTITY[tenant.status]})
 
 
 async def _insert_tenant(
-    zitadel_org_id: str, name: str, plan_tier: str, actor: str
+    zitadel_org_id: str | None, name: str, plan_tier: str, actor: str
 ) -> tenants_ctx.AdminTenantCreated:
     async with (await get_pool()).acquire() as conn:
         try:
@@ -166,6 +135,8 @@ async def _insert_tenant(
                 detail = {"name": name, "plan_tier": plan_tier, "zitadel_org_id": zitadel_org_id}
                 await admin_audit.record(conn, actor, AdminAuditAction.TENANT_CREATE, AdminAuditEntity.TENANT, row.id, detail)
         except asyncpg.UniqueViolationError as error:
+            if getattr(error, "constraint", None) == "tenants_slug_key":
+                raise Problem(HTTPStatus.CONFLICT, ProblemCode.NAME_TAKEN, f"a tenant named {name!r} already exists") from error
             raise Problem(
                 HTTPStatus.CONFLICT, ProblemCode.ORG_ALREADY_MAPPED, f"org {zitadel_org_id} is already mapped to a tenant"
             ) from error
@@ -179,38 +150,12 @@ async def _insert_tenant(
     return row
 
 
-async def _discard_org(client: httpx.AsyncClient, org_id: str) -> None:
-    """Best effort: an org nobody can reach through this platform is
-    better deleted, but failing to delete it must not replace the error
-    that got us here."""
-    try:
-        await zitadel.delete_org(client, org_id)
-    except (httpx.HTTPError, OSError):
-        logger.warning(
-            "left an orphan zitadel org %s: its tenant row failed to insert",
-            org_id,
-            exc_info=True,
-        )
-
-
 async def summary() -> TenantsSummary:
-    """Platform-wide totals, counted in Postgres (admin_platform_stats()) rather than over
-    the listing's rows, so the numbers don't stop at one page.
-
-    `status_counts` degrades like the listing: with Zitadel unreachable every
-    organisation counts as unknown, which is honest about not knowing rather
-    than reporting zero suspended.
-    """
+    """Platform-wide totals, counted in Postgres (admin_platform_stats(), admin_status_counts())
+    rather than over the listing's rows, so the numbers don't stop at one page."""
     async with (await get_pool()).acquire() as conn:
         stats = await tenants_ctx.admin_platform_stats(conn)
-        org_ids = await tenants_ctx.admin_org_ids(conn)
-
-    async with zitadel.client() as client:
-        org_states = await zitadel.list_org_states(client)
-    # Keyed off the tenants table, not off the Zitadel search: an org on the
-    # instance with no tenant row (Zitadel's own instance org, for one) is
-    # not an organisation this platform has.
-    counts = collections.Counter(org_states.get(org_id, IdentityStatus.UNKNOWN) for org_id in org_ids)
+        counts = await tenants_ctx.admin_status_counts(conn)
 
     return TenantsSummary(
         organizations=stats["tenant_count"],
@@ -218,7 +163,7 @@ async def summary() -> TenantsSummary:
         projects=stats["project_count"],
         projects_new_30d=stats["project_count_30d"],
         members=stats["member_count"],
-        status_counts={status: counts.get(status, 0) for status in ORG_STATUSES},
+        status_counts={identity: counts.get(IDENTITY_TO_STATUS[identity].value, 0) for identity in ORG_STATUSES},
     )
 
 
@@ -226,16 +171,11 @@ async def get_tenant(tenant_id: uuid.UUID) -> TenantDetail:
     """Identity, owner, status and counts of one tenant."""
     async with (await get_pool()).acquire() as conn:
         row = await tenants_ctx.admin_detail(conn, tenant_id)
-    if row is None:
-        raise not_found()
+        if row is None:
+            raise not_found()
+        owner = (await _owners(conn, [tenant_id])).get(tenant_id)
 
-    async with zitadel.client() as client:
-        # The instance-wide search is one call and already handles being
-        # unreachable, which a per-org read would have to repeat.
-        states = await zitadel.list_org_states(client)
-        owner = await zitadel.get_org_owner(client, row.zitadel_org_id)
-
-    return TenantDetail(**row.model_dump(), status=states.get(row.zitadel_org_id, IdentityStatus.UNKNOWN), owner=owner)
+    return TenantDetail(**{**row.model_dump(), "status": STATUS_TO_IDENTITY[row.status], "owner": owner})
 
 
 async def list_projects(tenant_id: uuid.UUID) -> list[TenantProject]:
@@ -245,20 +185,15 @@ async def list_projects(tenant_id: uuid.UUID) -> list[TenantProject]:
 
 
 async def list_members(tenant_id: uuid.UUID) -> list[TenantMember]:
-    """project_members holds the membership and Zitadel holds the person, so each row is one joined onto the other.
-    A member Zitadel does not answer for keeps the row, as UNKNOWN_USER: the membership is still real."""
+    """project_members holds the membership and principals holds the person, so each row is joined
+    onto the other. A member principals has never seen keeps the row, as UNKNOWN: the membership is
+    still real."""
     async with (await get_pool()).acquire() as conn:
-        org_ids = await tenants_ctx.get_org_ids(conn, [tenant_id])
-        if tenant_id not in org_ids:
+        if await tenants_ctx.get_ref(conn, tenant_id) is None:
             raise not_found()
-        org_id = org_ids[tenant_id]  # None for a tenant created through POST /v1/tenants
         rows = await conn.fetch(_TENANT_MEMBERS, tenant_id)
-
-    async with zitadel.client() as client:
-        users = await zitadel.list_org_users(client, org_id)
-    return [
-        TenantMember(**dict(row), **users.get(row["user_id"], zitadel.UNKNOWN_USER).model_dump()) for row in rows
-    ]
+        people = await _people(conn, {row["user_id"] for row in rows})
+    return [_member(row, people.get(row["user_id"])) for row in rows]
 
 
 async def list_datasets(tenant_id: uuid.UUID) -> list[TenantDataset]:
@@ -294,10 +229,7 @@ async def update_settings(tenant_id: uuid.UUID, settings: TenantSettings, actor:
 
 
 async def set_status(tenant_id: uuid.UUID, status: str, actor: str) -> TenantStatusOut:
-    """tenants.status is what require() enforces. A tenant with a Zitadel org has that org moved
-    too; the UPDATE rolls back if Zitadel refuses, so the two never disagree. That is why the Zitadel call stays
-    inside the transaction: moved after the commit, a refusal or a crash would leave the row and the org
-    disagreeing, and the row lock (which keeps the owner's :delete out meanwhile) would be gone."""
+    """tenants.status is what require() enforces; the row lock keeps the owner's :delete out while it moves."""
     if status not in tenants_ctx.ADMIN_SETTABLE_STATUSES:
         raise Problem(HTTPStatus.BAD_REQUEST, ProblemCode.STATUS_NOT_SETTABLE, "status must be 'active' or 'suspended'")
 
@@ -305,17 +237,6 @@ async def set_status(tenant_id: uuid.UUID, status: str, actor: str) -> TenantSta
         changed = await tenants_ctx.set_status(conn, tenant_id, status)  # 409 for a pending_delete tenant
         if changed is None:
             raise not_found()
-        org_id = changed.org_id
-        if org_id:
-            async with zitadel.client() as client:
-                try:
-                    await zitadel.set_org_state(client, org_id, active=status == TenantStatus.ACTIVE)
-                except httpx.HTTPStatusError as error:
-                    # The org is gone, or is already in that state: Zitadel's own
-                    # wording, same as provisioning passes through.
-                    raise _zitadel_refused(error) from error
-                except (httpx.HTTPError, OSError) as error:
-                    raise _zitadel_unreachable(error) from error
         await admin_audit.record(conn, actor, AdminAuditAction.TENANT_SET_STATUS, AdminAuditEntity.TENANT, tenant_id, {"status": status})
 
     return TenantStatusOut(status=status)

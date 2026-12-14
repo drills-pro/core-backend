@@ -15,7 +15,7 @@ them (the usual case), from Zitadel's userinfo via `get_profile_claims`, used on
 `tenant_members` on every request (`X-Tenant-Id`, optional when the user has exactly one tenant; no
 membership is 404); `GET /v1/me` and `POST /v1/tenants` live in `modules/user/auth/routes.py`; the signup
 saga, `signups`, the reaper and the `zitadel_oidc` secret are gone. `tenants.zitadel_org_id` is nullable and
-only legacy tenants and the admin back-office still use it (admin code treats NULL as "no org").
+only legacy tenants and the admin adoption path use it; the admin routes no longer read or write orgs.
 
 Also done (2026-10-21): `core/authz/` (closed `Action` enum, one role table, `require(action)`, route x role matrix
 test); `tenant_members` module (members, invitations, ownership offers, leave) and `tenants` module (read, rename,
@@ -24,7 +24,10 @@ soft delete, restore); `/v1/me` capabilities; idempotent `POST /v1/tenants`. Rul
 Still to do, in order:
 
 1. Test harness with two tenants and two principals (today `tests/core/authz` fakes the pool).
-2. Issuer allowlist and `realms`; `platform_admins` (+ MFA `amr`) replacing the `platform_admin` Zitadel role claim that `get_platform_admin` still reads; then delete the provisioner service user and the org helpers the admin routes use.
+2. Issuer allowlist and `realms`; MFA `amr` on the platform-admin gate. Done in `20261213160628_db_first_admin.sql`: `platform_admins`
+   (read-only to the app, seeded by an operator) now backs `get_platform_admin`, with the `platform_admin` Zitadel role
+   claim kept as break-glass so a deployment cannot lock itself out; the admin routes read and write Postgres only
+   (`admin_tenant_stats`, `admin_tenant_owners`, `admin_tenant_members`) and the Zitadel org helpers are gone.
 3. `consents` ledger and Turnstile on tenant creation (Turnstile needs a secret file and a `k8s` change); the 30-day tenant purge after soft delete.
 4. BFF endpoints (login, callback, logout, refresh, CSRF) and `sessions`: **out of scope for now**; frontends use the bearer token.
 

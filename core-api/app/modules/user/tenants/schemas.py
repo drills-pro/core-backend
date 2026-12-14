@@ -55,10 +55,11 @@ class TenantStatusChange(BaseModel):
 
 
 class AdminTenantOrg(BaseModel):
-    """A tenant and the Zitadel org it maps to (None for one created without an org)."""
+    """A tenant, the Zitadel org it maps to (None for one created without an org) and its status."""
 
     id: uuid.UUID
     zitadel_org_id: str | None
+    status: TenantStatus
 
 
 class AdminTenantCreated(BaseModel):
@@ -67,6 +68,7 @@ class AdminTenantCreated(BaseModel):
     id: uuid.UUID
     name: str
     zitadel_org_id: str | None
+    status: TenantStatus
     plan_tier: str
     created_at: datetime
 

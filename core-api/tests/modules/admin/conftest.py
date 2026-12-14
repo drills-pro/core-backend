@@ -79,7 +79,7 @@ def admin(monkeypatch, dev_headers):
         async def get_pool():
             return SimpleNamespace(acquire=lambda: TenantCtx(conn))
 
-        for mod in (tenants_service, activity_service, models_service):
+        for mod in (tenants_service, activity_service, models_service, auth):
             monkeypatch.setattr(mod, "get_pool", get_pool)
         monkeypatch.setattr(tenants_service, "TenantConn", lambda tenant_id: TenantCtx(conn))
         app = FastAPI()

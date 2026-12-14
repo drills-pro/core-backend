@@ -1,11 +1,15 @@
 """JWT verification against Zitadel (04-identity-tenancy-authz.md, ADR-021).
 
 A token proves who someone is and nothing else: tenant membership and roles are Postgres rows
-(core/tenancy.py). The one claim still read for authorization is the platform_admin project role
-on `urn:zitadel:iam:org:project:roles` (a dict of role -> {org_id: org_name}), until /v1/admin
-moves to a platform_admins table.
+(core/tenancy.py). Platform operators are a Postgres fact too (platform_admins); the
+`platform_admin` project role on `urn:zitadel:iam:org:project:roles` is still accepted as
+break-glass so a deployment can seed its first row without locking itself out.
 """
+import hashlib
+import json
 import logging
+import os
+import tempfile
 import time
 from http import HTTPStatus
 from urllib.parse import urlparse
@@ -19,6 +23,7 @@ from opentelemetry.trace import Status, StatusCode
 from starlette.concurrency import run_in_threadpool
 
 from app.core import auth_log
+from app.core.db import get_pool
 from app.core.metrics import auth as auth_metrics
 from app.core.enums import AuthAttribute, AuthResult, AuthSpan, UserinfoResult
 from app.core.problem import Problem, ProblemCode
@@ -47,12 +52,58 @@ def _zitadel_endpoint(path: str) -> tuple[str, dict[str, str]]:
     return f"{base or ZITADEL_ISSUER}{path}", headers
 
 
+# A restart during a Zitadel outage may verify against the last fetched key set, but not forever.
+JWKS_CACHE_MAX_AGE_SECONDS = 24 * 60 * 60
+
+
+def _jwks_cache_file(url: str) -> str:
+    """One file per issuer URL, in the pod's temp dir: survives a Zitadel restart, not a new pod."""
+    digest = hashlib.sha256(url.encode()).hexdigest()[:16]
+    return os.path.join(tempfile.gettempdir(), f"zitadel-jwks-{digest}.json")
+
+
+def _read_jwks_cache(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            cached = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cached, dict) or "keys" not in cached:
+        return None
+    # A revoked key must not keep validating for as long as the file lives: the cache buys an outage, not a week.
+    if time.time() - cached.get("fetched_at", 0) > JWKS_CACHE_MAX_AGE_SECONDS:
+        return None
+    return cached["keys"]
+
+
+def _write_jwks_cache(path: str, keys: dict) -> None:
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"fetched_at": time.time(), "keys": keys}, f)
+        os.replace(tmp, path)
+    except OSError:
+        logger.warning("could not cache JWKS at %s", path, exc_info=True)
+
+
 class _TracedJWKClient(PyJWKClient):
-    """PyJWKClient fetches with urllib, which no instrumentor sees; this gives each fetch (a cache miss) a span."""
+    """PyJWKClient fetches with urllib, which no instrumentor sees; this gives each fetch (a cache miss) a span and
+    falls back to the last good key set when Zitadel is unreachable — a restart during an IdP outage must not lock
+    every login out until the IdP returns."""
 
     def fetch_data(self):
         with tracer.start_as_current_span(AuthSpan.JWKS_FETCH):
-            return super().fetch_data()
+            path = _jwks_cache_file(self.uri)
+            try:
+                keys = super().fetch_data()
+            except Exception:
+                cached = _read_jwks_cache(path)
+                if cached is None:
+                    raise
+                logger.warning("JWKS fetch failed; verifying against the last cached keys")
+                return cached
+            _write_jwks_cache(path, keys)
+            return keys
 
 
 def _get_jwks_client() -> PyJWKClient:
@@ -201,6 +252,13 @@ def dev_header(value: str | None, header: str, *, default: str | None = None) ->
 # whoever runs the platform, and it is what every /v1/admin route requires.
 PLATFORM_ADMIN_ROLE = "platform_admin"
 ADMIN_USER_HEADER = "X-Admin-User"
+# The table is the authorization; the project role above is break-glass.
+_PLATFORM_ADMIN = "SELECT 1 FROM platform_admins WHERE user_sub = $1"
+
+
+async def _is_platform_admin(subject: str) -> bool:
+    async with (await get_pool()).acquire() as conn:
+        return await conn.fetchval(_PLATFORM_ADMIN, subject) is not None
 
 
 async def get_platform_admin(
@@ -210,16 +268,16 @@ async def get_platform_admin(
     """The actor behind a cross-tenant /v1/admin call.
 
     The same two paths as core.tenancy.get_tenant_id: a real Zitadel
-    token when the caller has one — and it has to carry the
-    platform_admin project role, since these routes read across every
-    tenant — falling back to the X-Admin-User dev header when there is no
-    Authorization header at all, so curl and the admin dashboard keep
-    working until that dashboard has a login of its own.
+    token when the caller has one, checked against `platform_admins` (the
+    claim is still honoured as break-glass), falling back to the
+    X-Admin-User dev header when there is no Authorization header at all,
+    so curl and the admin dashboard keep working until that dashboard has
+    a login of its own.
     """
     if authorization and authorization.startswith("Bearer "):
         claims = await run_in_threadpool(verify_token, authorization.removeprefix("Bearer "))
-        if PLATFORM_ADMIN_ROLE not in claims.roles:
-            raise Problem(HTTPStatus.FORBIDDEN, ProblemCode.PLATFORM_ADMIN_REQUIRED, f"requires the {PLATFORM_ADMIN_ROLE} role")
-        return claims.subject
+        if PLATFORM_ADMIN_ROLE in claims.roles or await _is_platform_admin(claims.subject):
+            return claims.subject
+        raise Problem(HTTPStatus.FORBIDDEN, ProblemCode.PLATFORM_ADMIN_REQUIRED, f"requires the {PLATFORM_ADMIN_ROLE} role")
 
     return dev_header(x_admin_user, ADMIN_USER_HEADER)

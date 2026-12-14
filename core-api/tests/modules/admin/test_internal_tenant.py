@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.authz import TenantRole
+from app.core.authz import TenantRole, TenantStatus
 from app.core.enums import PlanTier
 from app.modules.admin.tenants import service
 from app.modules.user.tenants.schemas import AdminTenantCreated
@@ -24,8 +24,8 @@ def added(monkeypatch):
         return SimpleNamespace(acquire=lambda: TenantCtx(FakeConn()))
 
     async def insert(conn, org_id, name, plan_tier):
-        return AdminTenantCreated(id=TENANT, name=name, zitadel_org_id=org_id, plan_tier=plan_tier,
-                                  created_at=datetime.datetime(2026, 1, 1))
+        return AdminTenantCreated(id=TENANT, name=name, zitadel_org_id=org_id, status=TenantStatus.ACTIVE,
+                                  plan_tier=plan_tier, created_at=datetime.datetime(2026, 1, 1))
 
     async def noop(*args):
         pass
