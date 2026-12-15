@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.core import problem
 from app.core.auth import get_platform_admin
 from app.core.authz import DefaultAccess, Role, Scope, TenantRole, Visibility, allowed_actions, public, require_key
-from app.core.authz.policy import PROJECT_ACTIONS
+from app.core.authz.policy import PROJECT_ACTIONS, TENANT_ACTIONS
 from app.main import ROUTERS
 from tests.support import HEADERS, FakeConn, access, patch_tenant_conn
 
@@ -66,6 +66,7 @@ def _require_dep(route):
 
 
 PROJECT_ROUTES = [(r, _require_dep(r)) for r in ROUTES if getattr(_require_dep(r), "authz_action", None) in PROJECT_ACTIONS]
+TENANT_ROUTES = [(r, _require_dep(r)) for r in ROUTES if getattr(_require_dep(r), "authz_action", None) in TENANT_ACTIONS]
 
 
 @pytest.fixture(scope="module")
@@ -73,6 +74,15 @@ def stub_app():
     app = FastAPI()
     problem.install(app)
     for route, dep in PROJECT_ROUTES:
+        app.add_api_route(route.path, lambda: {}, methods=list(route.methods), dependencies=[Depends(dep)], name=route.unique_id)
+    return app
+
+
+@pytest.fixture(scope="module")
+def tenant_stub_app():
+    app = FastAPI()
+    problem.install(app)
+    for route, dep in TENANT_ROUTES:
         app.add_api_route(route.path, lambda: {}, methods=list(route.methods), dependencies=[Depends(dep)], name=route.unique_id)
     return app
 
@@ -87,4 +97,16 @@ def test_declared_action_matches_policy(monkeypatch, dev_headers, stub_app, rout
     expected = 200 if action in allowed else 403 if allowed & PROJECT_ACTIONS else 404
     path = re.sub(r"\{[^}]+\}", lambda m: "x" if m[0] != "{project_id}" else str(uuid.uuid4()), route.path)
     client = TestClient(stub_app, headers=HEADERS)
+    assert client.request(sorted(route.methods)[0], path).status_code == expected
+
+
+@pytest.mark.parametrize("role", list(TenantRole))
+@pytest.mark.parametrize("route,dep", TENANT_ROUTES, ids=lambda v: f"{sorted(v.methods)[0]} {v.path}" if isinstance(v, APIRoute) else "")
+def test_declared_tenant_action_matches_policy(monkeypatch, dev_headers, tenant_stub_app, route, dep, role):
+    action = dep.authz_action
+    patch_tenant_conn(monkeypatch, FakeConn(access(role)))
+    allowed = allowed_actions(role, None, None, ())
+    expected = 200 if action in allowed else 403
+    path = re.sub(r"\{[^}]+\}", "x", route.path)
+    client = TestClient(tenant_stub_app, headers=HEADERS)
     assert client.request(sorted(route.methods)[0], path).status_code == expected
