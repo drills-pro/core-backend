@@ -38,6 +38,13 @@ def test_every_route_declares_an_action():
     assert not undeclared, "routes without require()/require_key()/public():\n" + "\n".join(undeclared)
 
 
+def test_every_admin_route_requires_a_platform_admin():
+    admin = [r for r in ROUTES if r.path.startswith("/v1/admin")]
+    assert admin
+    offenders = [f"{sorted(r.methods)} {r.path}" for r in admin if get_platform_admin not in _calls(r.dependant)]
+    assert not offenders, "admin routes not behind get_platform_admin():\n" + "\n".join(offenders)
+
+
 def test_require_key_counts_as_a_declaration():
     app = FastAPI()
     app.add_api_route("/k", lambda: {}, dependencies=[Depends(require_key(Scope.PREDICT))])
