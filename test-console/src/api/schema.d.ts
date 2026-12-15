@@ -2127,6 +2127,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * Action
+         * @enum {string}
+         */
+        Action: "tenant.admin" | "tenant.member.manage" | "tenant.audit.read" | "billing.manage" | "tenant.delete" | "tenant.transfer_ownership" | "project.create" | "project.list" | "project.read" | "project.write" | "project.delete" | "project.member.manage" | "audit.read" | "dataset.read" | "dataset.write" | "job.read" | "job.create" | "job.cancel" | "model.read" | "model.write" | "deployment.read" | "deployment.try" | "deployment.manage" | "usage.read" | "api_key.manage";
         /** ActivityItem */
         ActivityItem: {
             /**
@@ -3702,6 +3707,19 @@ export interface components {
              */
             created_at: string;
         };
+        /** ProjectCapabilities */
+        ProjectCapabilities: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Actions
+             * @description Project-scoped actions the caller holds on this project
+             */
+            actions: components["schemas"]["Action"][];
+        };
         /** ProjectDetail */
         ProjectDetail: {
             /**
@@ -4416,7 +4434,12 @@ export interface components {
              * Capabilities
              * @description Tenant-level actions the role holds
              */
-            capabilities: string[];
+            capabilities: components["schemas"]["Action"][];
+            /**
+             * Projects
+             * @description Every project the caller can see, with what they may do there
+             */
+            projects?: components["schemas"]["ProjectCapabilities"][];
         };
         /** TenantsSummary */
         TenantsSummary: {

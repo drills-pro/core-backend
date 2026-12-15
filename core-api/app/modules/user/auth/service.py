@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 _ZITADEL_FAILURES = (httpx.HTTPError, OSError, KeyError, ValueError, secret_files.SecretError)
 
 _MY_TENANTS = "SELECT id, name, slug, role, status FROM my_tenants($1)"
+_MY_PROJECT_ACCESS = "SELECT tenant_id, project_id, visibility, default_access, roles FROM my_project_access($1, $2)"
 _REPLAY = "SELECT new_tenant FROM tenant_create_keys WHERE user_sub = $1 AND key = $2"
 _CLAIM_KEY = "INSERT INTO tenant_create_keys (user_sub, key, new_tenant) VALUES ($1, $2, $3)"
 
@@ -45,6 +46,18 @@ async def sign_in(claims: Claims) -> list[asyncpg.Record]:
     async with (await get_pool()).acquire() as conn:
         await upsert_principal(conn, claims)
         return await conn.fetch(_MY_TENANTS, claims.subject)
+
+
+async def project_access(user_sub: str, tenant_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[asyncpg.Record]]:
+    """The projects of each tenant the caller may see, and the roles they hold on them."""
+    if not tenant_ids:
+        return {}
+    async with (await get_pool()).acquire() as conn:
+        rows = await conn.fetch(_MY_PROJECT_ACCESS, user_sub, tenant_ids)
+    by_tenant: dict[uuid.UUID, list[asyncpg.Record]] = {tenant_id: [] for tenant_id in tenant_ids}
+    for row in rows:
+        by_tenant[row["tenant_id"]].append(row)
+    return by_tenant
 
 
 async def find_created(user_sub: str, idempotency_key: str) -> TenantCreated | None:

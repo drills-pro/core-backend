@@ -47,6 +47,21 @@ def _patch(monkeypatch, conn):
     monkeypatch.setattr(routes.rate_limit, "check", allowed)
     monkeypatch.setattr(service, "TenantConn", lambda t: TenantCtx(conn))
 
+    async def no_projects(*a):
+        return {}
+
+    monkeypatch.setattr(service, "project_access", no_projects)
+
+
+def test_project_capabilities_name_what_the_role_may_do_there():
+    P = uuid.uuid4()
+    private = {"project_id": P, "visibility": "private", "default_access": "read", "roles": []}
+    internal = {"project_id": P, "visibility": "internal", "default_access": "read", "roles": []}
+    bound = {"project_id": P, "visibility": "private", "default_access": "read", "roles": ["editor"]}
+    assert routes._project_capabilities("member", [private]) == []  # private and unbound: not theirs to see
+    assert Action.PROJECT_READ.value in {a.value for a in routes._project_capabilities("member", [internal])[0].actions}
+    assert Action.DATASET_WRITE.value in {a.value for a in routes._project_capabilities("member", [bound])[0].actions}
+
 
 def test_me_lists_every_tenant_with_capabilities(monkeypatch):
     T1, T2 = uuid.uuid4(), uuid.uuid4()
@@ -55,8 +70,15 @@ def test_me_lists_every_tenant_with_capabilities(monkeypatch):
         {"id": T2, "name": "B", "slug": "b-team", "role": "member", "status": "pending_delete"},
     ]
     _patch(monkeypatch, FakeConn(rowset=rows))
+    P = uuid.uuid4()
+
+    async def projects(*a):
+        return {T1: [{"project_id": P, "visibility": "internal", "default_access": "read", "roles": []}], T2: []}
+
+    monkeypatch.setattr(service, "project_access", projects)
     out = asyncio.run(routes.me(Claims({"sub": "u", "email": "a@b.co", "email_verified": True})))
     assert [t.id for t in out.tenants] == [T1, T2]
+    assert [p.id for p in out.tenants[0].projects] == [P] and out.tenants[1].projects == []
     assert [t.slug for t in out.tenants] == ["a-team", "b-team"]
     assert out.tenants[1].status == "pending_delete"
     assert out.tenants[1].capabilities == ["project.create", "project.list"] and out.email_verified is True

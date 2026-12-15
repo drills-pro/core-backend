@@ -1,6 +1,37 @@
 {
   "components": {
     "schemas": {
+      "Action": {
+        "enum": [
+          "tenant.admin",
+          "tenant.member.manage",
+          "tenant.audit.read",
+          "billing.manage",
+          "tenant.delete",
+          "tenant.transfer_ownership",
+          "project.create",
+          "project.list",
+          "project.read",
+          "project.write",
+          "project.delete",
+          "project.member.manage",
+          "audit.read",
+          "dataset.read",
+          "dataset.write",
+          "job.read",
+          "job.create",
+          "job.cancel",
+          "model.read",
+          "model.write",
+          "deployment.read",
+          "deployment.try",
+          "deployment.manage",
+          "usage.read",
+          "api_key.manage"
+        ],
+        "title": "Action",
+        "type": "string"
+      },
       "ActivityItem": {
         "properties": {
           "action": {
@@ -4194,6 +4225,29 @@
         "title": "ProgressPoint",
         "type": "object"
       },
+      "ProjectCapabilities": {
+        "properties": {
+          "actions": {
+            "description": "Project-scoped actions the caller holds on this project",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "actions"
+        ],
+        "title": "ProjectCapabilities",
+        "type": "object"
+      },
       "ProjectDetail": {
         "properties": {
           "created_at": {
@@ -5840,7 +5894,7 @@
           "capabilities": {
             "description": "Tenant-level actions the role holds",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/Action"
             },
             "title": "Capabilities",
             "type": "array"
@@ -5853,6 +5907,14 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "projects": {
+            "description": "Every project the caller can see, with what they may do there",
+            "items": {
+              "$ref": "#/components/schemas/ProjectCapabilities"
+            },
+            "title": "Projects",
+            "type": "array"
           },
           "role": {
             "$ref": "#/components/schemas/TenantRole"

@@ -2,7 +2,7 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from app.core.authz import TenantRole, TenantStatus
+from app.core.authz import Action, TenantRole, TenantStatus
 from app.core.schemas import TenantName, TenantSlug
 
 
@@ -23,13 +23,19 @@ class SlugAvailability(BaseModel):
     available: bool
 
 
+class ProjectCapabilities(BaseModel):
+    id: uuid.UUID
+    actions: list[Action] = Field(description="Project-scoped actions the caller holds on this project")
+
+
 class TenantSummary(BaseModel):
     id: uuid.UUID
     name: str
     slug: str
     role: TenantRole
     status: TenantStatus
-    capabilities: list[str] = Field(description="Tenant-level actions the role holds")
+    capabilities: list[Action] = Field(description="Tenant-level actions the role holds")
+    projects: list[ProjectCapabilities] = Field(default_factory=list, description="Every project the caller can see, with what they may do there")
 
 
 class EmailVerificationStatus(BaseModel):

@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 
 from app.core import rate_limit
 from app.core.auth import Claims, get_claims, get_profile_claims
-from app.core.authz import TenantRole, allowed_actions, public
-from app.core.authz.policy import TENANT_ACTIONS
+from app.core.authz import DefaultAccess, Role, TenantRole, Visibility, allowed_actions, public
+from app.core.authz.policy import PROJECT_ACTIONS, TENANT_ACTIONS
 from app.core.idempotency import IDEMPOTENCY_HEADER
 from app.core.problem import Problem
 from app.core.schemas import TENANT_SLUG_MAX_LENGTH
@@ -24,7 +24,15 @@ from app.modules.user.auth.constants import (
     VERIFY_STATUS_USER_RATE_KEY,
     ProblemCode,
 )
-from app.modules.user.auth.schemas import EmailVerificationStatus, Me, SlugAvailability, TenantCreate, TenantCreated, TenantSummary
+from app.modules.user.auth.schemas import (
+    EmailVerificationStatus,
+    Me,
+    ProjectCapabilities,
+    SlugAvailability,
+    TenantCreate,
+    TenantCreated,
+    TenantSummary,
+)
 
 router = APIRouter(prefix="/v1", tags=["auth"])
 
@@ -40,13 +48,34 @@ def _capabilities(role: str) -> list[str]:
     return sorted(a.value for a in allowed_actions(TenantRole(role), None, None, ()) & TENANT_ACTIONS)
 
 
+def _project_capabilities(role: str, rows) -> list[ProjectCapabilities]:
+    """The project actions each visible project grants: what the console hides, the API already refuses."""
+    out = []
+    for row in rows:
+        actions = allowed_actions(
+            TenantRole(role), Visibility(row["visibility"]), DefaultAccess(row["default_access"]),
+            (Role(r) for r in row["roles"] or ()),
+        ) & PROJECT_ACTIONS
+        if actions:
+            out.append(ProjectCapabilities(id=row["project_id"], actions=sorted(a.value for a in actions)))
+    return sorted(out, key=lambda p: str(p.id))
+
+
 @router.get("/me", dependencies=[Depends(public)], response_model=Me)  # self-scoped: any valid token, no tenant yet
 async def me(claims: Claims = Depends(get_profile_claims)):
     tenants = await service.sign_in(claims)
-    # A user may belong to many tenants; capabilities are the tenant-level actions of the role held in each.
+    # A user may belong to many tenants; capabilities are the tenant-level actions of the role held in each, and
+    # projects carries the project-scoped ones so every screen can gate on the same decision the API makes.
+    projects = await service.project_access(claims.subject, [t["id"] for t in tenants])
     return Me(
         sub=claims.subject, email=claims.email, email_verified=claims.email_verified, name=claims.display_name,
-        tenants=[TenantSummary(**dict(t), capabilities=_capabilities(t["role"])) for t in tenants],
+        tenants=[
+            TenantSummary(
+                **dict(t), capabilities=_capabilities(t["role"]),
+                projects=_project_capabilities(t["role"], projects.get(t["id"], [])),
+            )
+            for t in tenants
+        ],
     )
 
 
