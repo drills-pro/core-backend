@@ -9,20 +9,6 @@ from app.core.presets import TaskPreset
 from app.core.task_types import TaskInfo
 
 
-class RegisterBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    s3_key: str  # in the staging bucket: jobs/<slug>-<sha256>.zip
-
-
-class BundleStatusBody(BaseModel):
-    """stable promotes the bundle (and rewrites the task's row and presets from its manifest); retired takes it out of use."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal[PackageStatus.STABLE, PackageStatus.RETIRED]
-
-
 class TaskBundle(JobPackage):
     """A task bundle's job_packages row (name task_<slug>, kind task, its manifest) with its slug. status stable = the one
     bundle new runs of the slug use; smoke_status is settled from the smoke job on every read."""
@@ -38,6 +24,14 @@ class EnabledBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
+
+
+class BundleStatusBody(BaseModel):
+    """stable promotes the bundle (and rewrites the task's row and presets from its manifest); retired takes it out of use."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal[PackageStatus.STABLE, PackageStatus.RETIRED]
 
 
 class CatalogTask(BaseModel):

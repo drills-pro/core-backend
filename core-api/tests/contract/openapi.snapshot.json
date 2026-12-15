@@ -2260,6 +2260,7 @@
           "hf_schema_mismatch",
           "hf_too_large",
           "hf_no_data_files",
+          "hf_access_denied",
           "job_timeout",
           "internal_error"
         ],
@@ -2925,10 +2926,6 @@
             "title": "Deployed Count",
             "type": "integer"
           },
-          "deploying_count": {
-            "title": "Deploying Count",
-            "type": "integer"
-          },
           "model_count": {
             "title": "Model Count",
             "type": "integer"
@@ -2953,7 +2950,6 @@
         "required": [
           "model_count",
           "deployed_count",
-          "deploying_count",
           "stopped_count",
           "not_deployed_count",
           "project_count",
@@ -2966,7 +2962,6 @@
         "description": "The statuses admin_models() derives from a model's newest deployment (a test checks the function names each).",
         "enum": [
           "deployed",
-          "deploying",
           "stopped",
           "not_deployed"
         ],
@@ -4507,20 +4502,6 @@
         "title": "ProjectUpdated",
         "type": "object"
       },
-      "RegisterBody": {
-        "additionalProperties": false,
-        "properties": {
-          "s3_key": {
-            "title": "S3 Key",
-            "type": "string"
-          }
-        },
-        "required": [
-          "s3_key"
-        ],
-        "title": "RegisterBody",
-        "type": "object"
-      },
       "Resample": {
         "description": "PIL resampling filter of the resize to a square `image_size` (the trainer mirrors this enum, contract-tested).",
         "enum": [
@@ -4803,9 +4784,15 @@
       },
       "StatusBody": {
         "additionalProperties": false,
+        "description": "stable promotes a candidate whose smoke passed (the one it replaces is retired); retired takes a package out of use.",
         "properties": {
           "status": {
-            "$ref": "#/components/schemas/PackageStatus"
+            "enum": [
+              "stable",
+              "retired"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
@@ -4854,6 +4841,20 @@
           "csv_max_columns"
         ],
         "title": "Tables",
+        "type": "object"
+      },
+      "TargetBody": {
+        "additionalProperties": false,
+        "properties": {
+          "s3_key": {
+            "title": "S3 Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "s3_key"
+        ],
+        "title": "TargetBody",
         "type": "object"
       },
       "TaskBundle": {
@@ -5787,11 +5788,6 @@
         "additionalProperties": false,
         "description": "Per-tenant policy switches, stored in tenants.settings (jsonb); a missing key reads as its default here.\n\nAlso the body of a partial update: only the fields sent change (`model_dump(exclude_unset=True)`), an unknown\nkey or a non-boolean value is a 422.",
         "properties": {
-          "allow_public_models": {
-            "default": false,
-            "title": "Allow Public Models",
-            "type": "boolean"
-          },
           "members_can_create_projects": {
             "default": true,
             "title": "Members Can Create Projects",
@@ -7569,17 +7565,19 @@
         ]
       }
     },
-    "/v1/admin/job-packages/{name}/register": {
+    "/v1/admin/job-packages/{name}/target": {
       "post": {
-        "description": "Register a zip CI already put in the staging bucket as a candidate: the body names only its key, and core-api reads\nthe object back and checks its hash and contents.",
-        "operationId": "register_package_v1_admin_job_packages__name__register_post",
+        "description": "CI's call for a version: the staged zip is checked, registered, smoked, and becomes the target of its package once the smoke\npassed (the poller moves it). A version that already passed moves at once, which is how a rollback is made. Nobody has to act\nin between: a failed smoke is run again by the next call.",
+        "operationId": "target_package_v1_admin_job_packages__name__target_post",
         "parameters": [
           {
             "in": "path",
             "name": "name",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/JobPackageName"
+              "pattern": "^(ray_jobs|ray_training|ray_serving|task_[a-z][a-z0-9-]*)$",
+              "title": "Name",
+              "type": "string"
             }
           },
           {
@@ -7619,7 +7617,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RegisterBody"
+                "$ref": "#/components/schemas/TargetBody"
               }
             }
           },
@@ -7647,7 +7645,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Register Package",
+        "summary": "Target Package",
         "tags": [
           "admin"
         ]
@@ -7739,7 +7737,7 @@
     },
     "/v1/admin/job-packages/{name}/{sha256}/status": {
       "put": {
-        "description": "Promote a candidate to stable (new runs use the newest stable) or retire a package. Runs already created keep theirs.\nA ray_training (core) smoke ran every bundle stable when it started, so passing it is the core x bundle gate of planning/25.",
+        "description": "A manual move: promote a candidate whose smoke passed (the one it replaces is retired) or retire a package that is not the\ntarget. A manual promotion sticks until CI registers a newer version.",
         "operationId": "set_package_status_v1_admin_job_packages__name___sha256__status_put",
         "parameters": [
           {
@@ -8460,7 +8458,7 @@
             }
           },
           {
-            "description": "deployed | deploying | stopped | not_deployed",
+            "description": "deployed | stopped | not_deployed",
             "in": "query",
             "name": "status",
             "required": false,
@@ -8473,7 +8471,7 @@
                   "type": "null"
                 }
               ],
-              "description": "deployed | deploying | stopped | not_deployed",
+              "description": "deployed | stopped | not_deployed",
               "title": "Status"
             }
           },
@@ -9206,82 +9204,6 @@
         ]
       }
     },
-    "/v1/admin/task-bundles/register": {
-      "post": {
-        "description": "Register a bundle CI put in the staging bucket: core-api reads it back, validates the zip and its manifest, records\na candidate and starts its smoke on the stable core.",
-        "operationId": "register_bundle_v1_admin_task_bundles_register_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-admin-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Admin-User"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegisterBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskBundle"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Register Bundle",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/v1/admin/task-bundles/{slug}": {
       "get": {
         "operationId": "list_slug_bundles_v1_admin_task_bundles__slug__get",
@@ -9432,7 +9354,7 @@
         ]
       },
       "put": {
-        "description": "auto_promote=false keeps a person in the loop for this task: a bundle whose smoke passed waits for a PUT .../status.",
+        "description": "auto_promote=false keeps a person in the loop for this task: a bundle whose smoke passed waits for a target call.",
         "operationId": "put_bundle_settings_v1_admin_task_bundles__slug__settings_put",
         "parameters": [
           {
@@ -9516,7 +9438,7 @@
     },
     "/v1/admin/task-bundles/{slug}/{sha256}": {
       "get": {
-        "description": "One bundle; CI polls this for smoke_status after register.",
+        "description": "One bundle; CI polls this for smoke_status after its target call.",
         "operationId": "get_bundle_v1_admin_task_bundles__slug___sha256__get",
         "parameters": [
           {
@@ -9684,7 +9606,7 @@
     },
     "/v1/admin/task-bundles/{slug}/{sha256}/status": {
       "put": {
-        "description": "Promote a bundle whose smoke passed (409 otherwise): it becomes the task's only stable bundle and the task's row and\npresets are rewritten from its manifest. Promoting an older sha is the rollback. Retiring the stable one is a 409.",
+        "description": "A manual move: promote a bundle whose smoke passed (409 otherwise) or retire one that is not stable. Promoting it rewrites the\ntask's row and presets from its manifest; promoting an older sha is the rollback. A manual promotion sticks until CI's next bundle.",
         "operationId": "set_bundle_status_v1_admin_task_bundles__slug___sha256__status_put",
         "parameters": [
           {

@@ -73,10 +73,13 @@ A new or changed route fails `contract/` until you regenerate the snapshot (`cd 
   (`-- migrate:up` / `-- migrate:down`). Take the timestamp from `date -u +%Y%m%d%H%M%S` when you create the
   file, never a round number; it must sort after the newest existing version (if the clock is behind it, use
   newest + a few seconds). Never type a version by hand or reuse one you saw; run `date -u` at the moment you
-  create the file, in every branch and every parallel agent. After merging branches, check for duplicates with
+  create the file, in every branch and every parallel agent, and put its output in the name unchanged, seconds included:
+  never type, round or reuse a time. After merging branches, check for duplicates with
   `python3 scripts/lint-migrations.py core-api/migrations/*.sql` (it needs the file paths; with none it checks
   nothing) and rename the unpushed one. A migration that is pushed is frozen: never edit, rename or delete it, add a new one.
-  Only an unpushed migration may be amended or renamed. They run as `backend_admin` (database owner, no superuser, no
+  Only an unpushed migration may be amended or renamed. Every `-- migrate:down` must hold a real statement: the
+  backfill test (`core-api/tests/db/test_models_backfill_db.py`) runs the downs of every migration after
+  `20261109182100` in reverse, and a comment-only down fails CI. They run as `backend_admin` (database owner, no superuser, no
   BYPASSRLS) with no default privileges: grant `core_app` every new table, sequence and function, ENABLE
   (not FORCE) RLS, pin `search_path` on SECURITY DEFINER, never create roles. `docker compose up` applies
   them; check with `./scripts/migrations-check.sh` (README "Migrations").
@@ -103,6 +106,21 @@ Apply these to code you add or touch; do not rewrite unrelated code to match (su
 A change to `config/prod.yaml`, secret file names or keys, the image's port or probes needs a matching
 `k8s` change (skill `k8s-contract`). Do not edit or push the `k8s` repo from here without being asked: a
 push there deploys to production.
+
+## Admin console (test-console)
+
+`test-console/` is the staff console for the `/v1/admin` API (console.drills.pro). A change here that an operator
+would see, or that the console depends on, updates the console in the same change:
+
+- **Schema.** After a change to a route, request or response model, regenerate the snapshot
+  (`cd core-api && .venv/bin/python -m tests.contract.test_openapi_snapshot --write`), then
+  `cd test-console && API_SPEC_URL=../core-api/tests/contract/openapi.snapshot.json pnpm api:gen`.
+- **New `/v1/admin` route or operator feature.** Add a screen (route in `src/router.tsx`, nav entry in
+  `src/pages/Layout.tsx`), or list the route under "Not in the console" in `test-console/README.md` with the reason
+  (CI-only routes, such as job-package and bundle `register`).
+- **Changed behaviour the console relies on** (a status code it maps, a field it sends, one dataset per project, paging):
+  fix the screen that depends on it in the same change.
+- **Check.** `cd test-console && pnpm build` (typecheck and bundle) passes.
 
 ## Auth rework
 
