@@ -38,6 +38,7 @@ from app.modules.admin import tenants as admin_tenants
 from app.modules.user import (
     api_keys,
     auth,
+    billing,
     catalog,
     datasets,
     deployments,
@@ -82,6 +83,7 @@ ROUTERS = (
     datasets.router,
     deployments.router,
     auth.router,
+    billing.router,
     legal.router,
     model_registry.router,
     projects.members_router,

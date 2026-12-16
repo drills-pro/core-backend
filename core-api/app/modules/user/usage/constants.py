@@ -17,3 +17,5 @@ class UsageUnit(StrEnum):
     REQUESTS = "requests"
     BYTES = "bytes"
     MEMBER_DAYS = "member_days"
+    GB_DAYS = "gb_days"
+    CU_SECONDS = "cu_seconds"

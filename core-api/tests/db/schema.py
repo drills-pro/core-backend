@@ -13,6 +13,13 @@ APP_ROLE = "core_app"  # the runtime role (compose/postgres/core-api.sql): RLS b
 TENANT_SEED = "INSERT INTO tenants (id, name) VALUES ($1, 'tenant')"  # tenants has no RLS: it is the root the rest hangs on
 SEEDS = (
     ("teams", "INSERT INTO teams (tenant_id, name) VALUES ($1, 'team')"),
+    ("tenant_billing", "INSERT INTO tenant_billing (tenant_id, state) VALUES ($1, 'free')"),
+    ("billing_meter_ledger",
+     "INSERT INTO billing_meter_ledger (tenant_id, meter, period_start, quantity, status, stripe_idempotency_key) "
+     "VALUES ($1, 'train_gpu_seconds', DATE '2020-01-01', 1, 'reported', 'seed-' || ($1::uuid)::text)"),
+    ("billing_events",
+     "INSERT INTO billing_events (event_id, tenant_id, event_type, state, event_created_at) "
+     "VALUES ('seed-' || ($1::uuid)::text, $1, 'invoice.paid', 'active', now())"),
     ("projects", "INSERT INTO projects (tenant_id, name) VALUES ($1, 'project')"),
     ("project_members",
      f"INSERT INTO project_members (tenant_id, project_id, user_sub, role) "
