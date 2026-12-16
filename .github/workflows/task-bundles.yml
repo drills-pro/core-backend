@@ -1,6 +1,6 @@
 name: Task bundles
 
-# Tests every task bundle (task-bundles/tasks/<slug>, planning/25-task-bundles.md) against this commit's ray_core, and on main
+# Tests every task bundle (task-bundles/tasks/<slug>, planning/plans/25-task-bundles.md) against this commit's ray_core, and on main
 # publishes the bundles the push changed: scripts/build-bundle.sh builds jobs/<slug>-<sha256>.zip, it is copied to the staging
 # bucket, and the target call for task_<slug> (POST /v1/admin/job-packages/task_<slug>/target) reads it back, checks hash and
 # manifest, and submits its smoke job on Ray with the stable ray_core. core-api makes it the task's target once that smoke passed

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a task bundle zip (planning/25-task-bundles.md, "Bundle format"), for CI to stage and register.
+# Build a task bundle zip (planning/plans/25-task-bundles.md, "Bundle format"), for CI to stage and register.
 #
 #   scripts/build-bundle.sh task-bundles/tasks/<slug> [out dir, default dist]
 #

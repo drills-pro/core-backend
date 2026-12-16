@@ -1,8 +1,8 @@
 # core-backend (core-api)
 
 FastAPI modular monolith for the drills.pro no-code ML platform. Production is the `k8s` repo (sibling
-directory, Flux + Kustomize on a 2-node k3s). Design docs are in `../planning/` (auth and tenancy:
-`04-identity-tenancy-authz.md`, sprint specs `21` and `23`). This repo owns code, image, migrations and
+directory, Flux + Kustomize on a 2-node k3s). Design docs are in `../planning/` (index in `../planning/README.md`; auth and tenancy:
+`design/04-identity-tenancy-authz.md`, sprint specs `history/21-sprint-1-spec.md` and `history/23-sprint-2-spec.md`). This repo owns code, image, migrations and
 config; the `k8s` repo owns manifests, Vault policies and versions.
 
 ## Commands

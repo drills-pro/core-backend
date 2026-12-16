@@ -123,7 +123,7 @@ curl -s 127.0.0.1:8090/v1/projects -H 'X-Tenant-Id: 11111111-1111-1111-1111-1111
 ```
 
 For a real token (device flow) use `scripts/dev-token.sh`, see its header for the one-time Zitadel app. Design:
-`../planning/04-identity-tenancy-authz.md`; skill `auth-layer`.
+`../planning/design/04-identity-tenancy-authz.md`; skill `auth-layer`.
 
 ## Datasets
 

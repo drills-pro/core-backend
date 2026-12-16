@@ -5,7 +5,7 @@ description: The authentication and authorization rework for core-api (principal
 
 # Auth layer rework
 
-Source of truth: `../planning/04-identity-tenancy-authz.md`, ADR-021/024/026 in `13-decisions.md`, tasks DRILLS-23/24/37/38/39 in `21` and `23`. Re-read them; they change.
+Source of truth: `../planning/design/04-identity-tenancy-authz.md`, ADR-021/024/026 in `../planning/decisions/13-decisions.md`, tasks DRILLS-23/24/37/38/39 in `../planning/history/21-sprint-1-spec.md` and `../planning/history/23-sprint-2-spec.md`. Re-read them; they change.
 
 ## State of the code vs the plan
 

@@ -1,7 +1,7 @@
 name: Tests
 
 # The merge gate: the core-api suite and ruff, the ray-jobs suite, the ray-training and ray-serving suites, and the database-backed tenant isolation tests
-# (docs: planning/20-work-breakdown.md, "contract tests are a hard merge gate"). No path filter, so every pull
+# (docs: planning/plans/20-work-breakdown.md, "contract tests are a hard merge gate"). No path filter, so every pull
 # request reports every check below; mark them required in the repo's branch protection:
 #   core-api tests, ray-jobs tests, ray-training tests, tenant isolation (Postgres)
 # docker-publish.yml calls this workflow before it builds an image (workflow_call), so a red test cannot ship one.

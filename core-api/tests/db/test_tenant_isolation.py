@@ -1,4 +1,4 @@
-"""Row-level security on a real Postgres, as core_app, on every tenant table (planning/10-security.md: "RLS tests as the
+"""Row-level security on a real Postgres, as core_app, on every tenant table (planning/design/10-security.md: "RLS tests as the
 application role against real Postgres: attempt cross-tenant select, update, delete on every tenant table").
 
 The fake connection of the other suites cannot show any of this. Each test seeds two tenants (conftest.py) and acts as

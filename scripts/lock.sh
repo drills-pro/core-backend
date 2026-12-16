@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate the exact-pin dependency locks of planning/26-stock-ray-images.md. Needs network and uv (on PATH or via mise).
+# Regenerate the exact-pin dependency locks of planning/plans/26-stock-ray-images.md. Needs network and uv (on PATH or via mise).
 #
 #   scripts/lock.sh
 #
