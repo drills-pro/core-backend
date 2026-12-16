@@ -5,7 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.modules.user.billing.constants import BillableMeter, BillingState, MeterStatus, StripeEventType
+from app.core.enums import PlanTier
+from app.modules.user.billing.constants import BillableMeter, BillingState, BillingSummaryState, MeterStatus, StripeEventType
 
 
 class _Schema(BaseModel):
@@ -69,3 +70,22 @@ class WebhookAck(_Schema):
     handled: bool
     duplicate: bool = False
     applied: bool = False
+
+
+class BillingMeterSummary(_Schema):
+    meter: BillableMeter
+    quantity: Decimal
+    estimated_usd: Decimal
+    reported: bool
+
+
+class BillingSummary(_Schema):
+    plan_tier: PlanTier
+    state: BillingSummaryState
+    period_start: date
+    active_members: int
+    platform_fee_usd: Decimal
+    included_gpu_minutes: int
+    gpu_minutes_remaining: Decimal | None
+    meters: list[BillingMeterSummary]
+    estimated_total_usd: Decimal

@@ -516,6 +516,124 @@
         "title": "Augmentation",
         "type": "string"
       },
+      "BillableMeter": {
+        "description": "Mirrors the billing_meter_ledger.meter CHECK.",
+        "enum": [
+          "train_gpu_seconds",
+          "storage_gb_days",
+          "inference_cu_seconds",
+          "predictions"
+        ],
+        "title": "BillableMeter",
+        "type": "string"
+      },
+      "BillingMeterSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "estimated_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Estimated Usd",
+            "type": "string"
+          },
+          "meter": {
+            "$ref": "#/components/schemas/BillableMeter"
+          },
+          "quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "reported": {
+            "title": "Reported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "meter",
+          "quantity",
+          "estimated_usd",
+          "reported"
+        ],
+        "title": "BillingMeterSummary",
+        "type": "object"
+      },
+      "BillingSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "active_members": {
+            "title": "Active Members",
+            "type": "integer"
+          },
+          "estimated_total_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Estimated Total Usd",
+            "type": "string"
+          },
+          "gpu_minutes_remaining": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Minutes Remaining"
+          },
+          "included_gpu_minutes": {
+            "title": "Included Gpu Minutes",
+            "type": "integer"
+          },
+          "meters": {
+            "items": {
+              "$ref": "#/components/schemas/BillingMeterSummary"
+            },
+            "title": "Meters",
+            "type": "array"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "plan_tier": {
+            "$ref": "#/components/schemas/PlanTier"
+          },
+          "platform_fee_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Platform Fee Usd",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/BillingSummaryState"
+          }
+        },
+        "required": [
+          "plan_tier",
+          "state",
+          "period_start",
+          "active_members",
+          "platform_fee_usd",
+          "included_gpu_minutes",
+          "gpu_minutes_remaining",
+          "meters",
+          "estimated_total_usd"
+        ],
+        "title": "BillingSummary",
+        "type": "object"
+      },
+      "BillingSummaryState": {
+        "description": "States the customer billing summary shows; free_exhausted is derived from the month's GPU usage.",
+        "enum": [
+          "free",
+          "free_exhausted",
+          "active",
+          "past_due"
+        ],
+        "title": "BillingSummaryState",
+        "type": "string"
+      },
       "Body_create_tenant_project_v1_admin_tenants__tenant_id__projects_post": {
         "properties": {
           "name": {
@@ -11548,6 +11666,87 @@
         "summary": "Revoke Api Key",
         "tags": [
           "api-keys"
+        ]
+      }
+    },
+    "/v1/billing": {
+      "get": {
+        "operationId": "get_billing_v1_billing_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-user-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Billing",
+        "tags": [
+          "billing"
         ]
       }
     },

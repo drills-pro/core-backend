@@ -3,24 +3,33 @@ from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from http import HTTPStatus
 
+from app.core import plan_limits
 from app.core.db import get_pool
+from app.core.enums import PlanTier
 from app.core.problem import Problem
 from app.core.tenant_conn import TenantConn
 from app.integrations import billing as stripe_client
 from app.core.settings import settings
 from app.modules.user.billing.constants import (
+    REPORTED_METERS,
+    SECONDS_PER_MINUTE,
     STRIPE_ACTIVE_SUBSCRIPTION_STATUSES,
     STRIPE_ENDED_SUBSCRIPTION_STATUSES,
     STRIPE_EVENT_TENANT_METADATA,
     STRIPE_PAST_DUE_SUBSCRIPTION_STATUSES,
     BillableMeter,
     BillingState,
+    BillingSummaryState,
     ProblemCode,
     StripeEventType,
+    price_platform_fee,
+    price_usage,
 )
 from app.modules.user.billing.schemas import (
     BillingAccount,
     BillingEvent,
+    BillingMeterSummary,
+    BillingSummary,
     CheckoutSession,
     EventResult,
     MonthlyUsage,
@@ -154,6 +163,8 @@ async def record_stripe_event(conn, event: BillingEvent) -> EventResult:
         event.stripe_subscription_id,
         event.event_created_at,
     )
+    if updated is not None and event.state in (BillingState.ACTIVE, BillingState.FREE):
+        await conn.fetchval(_SYNC_PLAN_TIER, event.tenant_id, event.state.value)
     return EventResult(event_id=event.event_id, duplicate=False, applied=updated is not None)
 
 
@@ -163,6 +174,7 @@ _ATTACH_CUSTOMER = (
     "RETURNING tenant_id, state, stripe_customer_id, stripe_subscription_id, last_event_created"
 )
 _TENANT_FOR_STRIPE = "SELECT billing_tenant_for_stripe($1, $2)"
+_SYNC_PLAN_TIER = "SELECT billing_sync_plan_tier($1, $2)"
 
 
 async def attach_customer(conn, tenant_id: str, customer_id: str) -> BillingAccount | None:
@@ -312,3 +324,70 @@ async def handle_stripe_event(payload: dict) -> WebhookAck:
     async with TenantConn(tenant_id) as conn:
         result = await record_stripe_event(conn, event)
     return WebhookAck(received=True, handled=True, duplicate=result.duplicate, applied=result.applied)
+
+
+def _summary_state(
+    plan_tier: PlanTier,
+    account_state: BillingState,
+    included_gpu_minutes: int,
+    gpu_minutes_remaining: Decimal | None,
+) -> BillingSummaryState:
+    if account_state is BillingState.PAST_DUE:
+        return BillingSummaryState.PAST_DUE
+    if account_state is BillingState.ACTIVE:
+        return BillingSummaryState.ACTIVE
+    if plan_tier is PlanTier.FREE and included_gpu_minutes > 0 and gpu_minutes_remaining is not None and gpu_minutes_remaining <= 0:
+        return BillingSummaryState.FREE_EXHAUSTED
+    return BillingSummaryState.FREE
+
+
+def _meter_quantities(usage: MonthlyUsage) -> dict[BillableMeter, Decimal]:
+    return {
+        BillableMeter.TRAIN_GPU_SECONDS: usage.train_gpu_seconds,
+        BillableMeter.STORAGE_GB_DAYS: usage.storage_gb_days,
+        BillableMeter.INFERENCE_CU_SECONDS: usage.inference_cu_seconds,
+        BillableMeter.PREDICTIONS: usage.predictions,
+    }
+
+
+async def billing_summary(conn, tenant_id: str, now: datetime | None = None) -> BillingSummary:
+    account = await get_account(conn, tenant_id)
+    plan = await plan_limits.for_tenant(conn, tenant_id)
+    plan_tier = plan.plan_tier if plan is not None else PlanTier.FREE
+    included_gpu_minutes = (
+        plan.gpu_minutes.included_gpu_minutes_per_month if plan is not None else plan_limits.FALLBACK_INCLUDED_GPU_MINUTES
+    )
+    usage = await monthly_usage(conn, tenant_id, now)
+    gpu_minutes_remaining = None
+    if plan_tier is PlanTier.FREE:
+        used_minutes = usage.train_gpu_seconds / Decimal(SECONDS_PER_MINUTE)
+        gpu_minutes_remaining = max(Decimal(0), Decimal(included_gpu_minutes) - used_minutes)
+    account_state = account.state if account is not None else BillingState.FREE
+    state = _summary_state(plan_tier, account_state, included_gpu_minutes, gpu_minutes_remaining)
+    platform_fee = Decimal(0) if plan_tier is PlanTier.FREE else price_platform_fee(usage.active_members)
+    meters = [
+        BillingMeterSummary(
+            meter=meter,
+            quantity=quantity,
+            estimated_usd=price_usage(meter, quantity),
+            reported=meter in REPORTED_METERS,
+        )
+        for meter, quantity in _meter_quantities(usage).items()
+    ]
+    total = platform_fee + sum((m.estimated_usd for m in meters), Decimal(0))
+    return BillingSummary(
+        plan_tier=plan_tier,
+        state=state,
+        period_start=usage.period_start,
+        active_members=usage.active_members,
+        platform_fee_usd=platform_fee,
+        included_gpu_minutes=included_gpu_minutes,
+        gpu_minutes_remaining=gpu_minutes_remaining,
+        meters=meters,
+        estimated_total_usd=total,
+    )
+
+
+async def read_billing_summary(tenant_id: str, now: datetime | None = None) -> BillingSummary:
+    async with TenantConn(tenant_id) as conn:
+        return await billing_summary(conn, tenant_id, now)

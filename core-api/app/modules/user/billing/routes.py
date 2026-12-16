@@ -12,13 +12,18 @@ from app.modules.user.billing.constants import (
     STRIPE_WEBHOOK_SIGNATURE_HEADER,
     ProblemCode,
 )
-from app.modules.user.billing.schemas import CheckoutSession, PortalSession, WebhookAck
+from app.modules.user.billing.schemas import BillingSummary, CheckoutSession, PortalSession, WebhookAck
 
 router = APIRouter(prefix="/v1", tags=["billing"])
 
 _BILLING_UNAVAILABLE_DETAIL = "billing is not configured"
 _INVALID_SIGNATURE_DETAIL = "billing webhook signature is invalid"
 _INVALID_WEBHOOK_DETAIL = "invalid billing webhook event"
+
+
+@router.get("/billing", response_model=BillingSummary)
+async def get_billing(ctx: AuthzContext = Depends(require(Action.BILLING_MANAGE))):
+    return await service.read_billing_summary(ctx.tenant_id)
 
 
 @router.post("/billing/checkout", response_model=CheckoutSession)

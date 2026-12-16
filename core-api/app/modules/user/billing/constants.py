@@ -21,6 +21,15 @@ class MeterStatus(StrEnum):
     FAILED = "failed"
 
 
+class BillingSummaryState(StrEnum):
+    """States the customer billing summary shows; free_exhausted is derived from the month's GPU usage."""
+
+    FREE = "free"
+    FREE_EXHAUSTED = "free_exhausted"
+    ACTIVE = "active"
+    PAST_DUE = "past_due"
+
+
 class BillableMeter(StrEnum):
     """Mirrors the billing_meter_ledger.meter CHECK."""
 
@@ -56,6 +65,7 @@ STRIPE_WEBHOOK_SECRET = "webhook_secret"
 STRIPE_CHECKOUT_MODE = "subscription"
 STRIPE_EVENT_TENANT_METADATA = "tenant_id"
 STRIPE_PLATFORM_FEE_QUANTITY = 1
+SECONDS_PER_MINUTE = 60
 STRIPE_ACTIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing"})
 STRIPE_PAST_DUE_SUBSCRIPTION_STATUSES = frozenset({"past_due", "unpaid", "incomplete"})
 STRIPE_ENDED_SUBSCRIPTION_STATUSES = frozenset({"canceled", "incomplete_expired"})

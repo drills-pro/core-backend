@@ -13,8 +13,10 @@ from app.modules.user.billing import (
     BillableMeter,
     BillingEvent,
     BillingState,
+    BillingSummaryState,
     MeterStatus,
     StripeEventType,
+    billing_summary,
     ensure_account,
     get_account,
     monthly_usage,
@@ -133,6 +135,7 @@ def test_stripe_event_writes_are_idempotent_and_newest_event_wins(two_tenants):
             first = await record_stripe_event(
                 conn, event("evt-1", StripeEventType.CHECKOUT_COMPLETED, BillingState.ACTIVE, t2)
             )
+            assert await conn.fetchval("SELECT plan_tier FROM tenants WHERE id = $1", t.a) == "pro"
             duplicate = await record_stripe_event(
                 conn, event("evt-1", StripeEventType.CHECKOUT_COMPLETED, BillingState.ACTIVE, t2)
             )
@@ -143,11 +146,13 @@ def test_stripe_event_writes_are_idempotent_and_newest_event_wins(two_tenants):
             assert settled.state == BillingState.ACTIVE
             assert settled.stripe_customer_id == "cus_1"
             assert settled.stripe_subscription_id == "sub_1"
+            assert await conn.fetchval("SELECT plan_tier FROM tenants WHERE id = $1", t.a) == "pro"
             newest = await record_stripe_event(
                 conn, event("evt-new", StripeEventType.SUBSCRIPTION_DELETED, BillingState.FREE, t3)
             )
             final = await get_account(conn, str(t.a))
             assert final.state == BillingState.FREE
+            assert await conn.fetchval("SELECT plan_tier FROM tenants WHERE id = $1", t.a) == "free"
 
         assert (first.duplicate, first.applied) == (False, True)
         assert (duplicate.duplicate, duplicate.applied) == (True, False)
@@ -163,6 +168,33 @@ def test_stripe_event_writes_are_idempotent_and_newest_event_wins(two_tenants):
             )
             assert bumped.applied is True
             assert await get_account(conn, str(t.a)) is None  # a is hidden by RLS
+
+    t.run(go())
+
+
+def test_billing_summary_reads_only_this_tenants_month_and_derives_free_exhaustion(two_tenants):
+    t = two_tenants
+    now = datetime.now(UTC)
+    start = datetime.combine(date(now.year, now.month, 1), time.min, tzinfo=UTC)
+
+    async def go():
+        await t.conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+        await t.conn.execute("UPDATE tenants SET plan_tier = 'free' WHERE id = ANY($1::uuid[])", [t.a, t.b])
+        await t.conn.execute("DELETE FROM usage_events WHERE tenant_id = ANY($1::uuid[])", [t.a, t.b])
+        await insert_usage(t.conn, t.a, resource_type="training", quantity=6000, unit="gpu_seconds",
+                           occurred_at=start + timedelta(hours=1), source_ref=f"sum-a-{t.a}")
+        await insert_usage(t.conn, t.b, resource_type="training", quantity=60, unit="gpu_seconds",
+                           occurred_at=start + timedelta(hours=1), source_ref=f"sum-b-{t.b}")
+        async with t.as_tenant(t.a) as conn:
+            summary = await billing_summary(conn, str(t.a), now)
+        assert summary.plan_tier.value == "free"
+        assert summary.state is BillingSummaryState.FREE_EXHAUSTED
+        assert summary.gpu_minutes_remaining == 0
+        assert {m.meter: m.quantity for m in summary.meters}[BillableMeter.TRAIN_GPU_SECONDS] == Decimal("6000")
+        async with t.as_tenant(t.b) as conn:
+            other = await billing_summary(conn, str(t.b), now)
+        assert other.state is BillingSummaryState.FREE
+        assert other.gpu_minutes_remaining == Decimal("99")
 
     t.run(go())
 

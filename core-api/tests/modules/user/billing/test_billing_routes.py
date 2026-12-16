@@ -10,7 +10,7 @@ from app.core.authz import TenantRole
 from app.integrations import billing as stripe_client
 from app.modules.user.billing import routes, service
 from app.modules.user.billing.constants import BillingState, ProblemCode, StripeEventType
-from app.modules.user.billing.schemas import CheckoutSession, PortalSession, WebhookAck
+from app.modules.user.billing.schemas import BillingSummary, CheckoutSession, PortalSession, WebhookAck
 from tests.support import TENANT, FakeConn, access, make_client, patch_tenant_conn
 
 
@@ -43,6 +43,36 @@ def test_members_cannot_start_checkout_or_open_portal(monkeypatch, dev_headers):
     for path in ("/v1/billing/checkout", "/v1/billing/portal"):
         r = client.post(path)
         assert r.status_code == 403 and r.json()["code"] == "forbidden"
+
+
+@pytest.mark.parametrize("role", [TenantRole.OWNER, TenantRole.ADMIN])
+def test_billing_manage_can_read_the_billing_summary(monkeypatch, dev_headers, role):
+    async def summary(tenant_id):
+        return BillingSummary.model_validate({
+            "plan_tier": "free",
+            "state": "free",
+            "period_start": "2026-12-01",
+            "active_members": 1,
+            "platform_fee_usd": "0",
+            "included_gpu_minutes": 100,
+            "gpu_minutes_remaining": "90",
+            "meters": [{
+                "meter": "train_gpu_seconds", "quantity": "600", "estimated_usd": "0.600", "reported": True,
+            }],
+            "estimated_total_usd": "0.600",
+        })
+
+    monkeypatch.setattr(service, "read_billing_summary", summary)
+    client, _ = _client(monkeypatch, dev_headers, role)
+    r = client.get("/v1/billing")
+    assert r.status_code == 200
+    assert r.json()["plan_tier"] == "free" and r.json()["gpu_minutes_remaining"] == "90"
+
+
+def test_members_cannot_read_the_billing_summary(monkeypatch, dev_headers):
+    client, _ = _client(monkeypatch, dev_headers, TenantRole.MEMBER)
+    r = client.get("/v1/billing")
+    assert r.status_code == 403 and r.json()["code"] == "forbidden"
 
 
 def _signed(payload: bytes, secret: str, timestamp: int) -> str:
