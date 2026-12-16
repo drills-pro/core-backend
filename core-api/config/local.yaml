@@ -28,3 +28,4 @@ secrets:
   zitadel: ../.local/secrets-host/zitadel.json
   zoho: ../.local/secrets-host/zoho.json
   webhooks: ../.local/secrets-host/webhooks.json
+  stripe: ../.local/secrets-host/stripe.json

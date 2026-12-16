@@ -11,15 +11,29 @@ from app.modules.user.billing.constants import (
 )
 from app.modules.user.billing.reporter import report_monthly_meter
 from app.modules.user.billing.routes import router
-from app.modules.user.billing.schemas import BillingAccount, BillingEvent, EventResult, MeterReport, MonthlyUsage
+from app.modules.user.billing.schemas import (
+    BillingAccount,
+    BillingEvent,
+    CheckoutSession,
+    EventResult,
+    MeterReport,
+    MonthlyUsage,
+    PortalSession,
+    WebhookAck,
+)
 from app.modules.user.billing.service import (
+    attach_customer,
+    create_checkout_session,
+    create_portal_session,
     current_period_start,
     ensure_account,
     get_account,
+    handle_stripe_event,
     meter_idempotency_key,
     monthly_usage,
     period_window,
     record_stripe_event,
+    tenant_for_stripe,
 )
 
 __all__ = [
@@ -29,14 +43,21 @@ __all__ = [
     "BillingAccount",
     "BillingEvent",
     "BillingState",
+    "CheckoutSession",
     "EventResult",
     "MeterReport",
     "MeterStatus",
     "MonthlyUsage",
+    "PortalSession",
     "StripeEventType",
+    "WebhookAck",
+    "attach_customer",
+    "create_checkout_session",
+    "create_portal_session",
     "current_period_start",
     "ensure_account",
     "get_account",
+    "handle_stripe_event",
     "meter_idempotency_key",
     "monthly_usage",
     "period_window",
@@ -45,4 +66,5 @@ __all__ = [
     "record_stripe_event",
     "report_monthly_meter",
     "router",
+    "tenant_for_stripe",
 ]

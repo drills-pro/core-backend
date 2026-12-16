@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
+from http import HTTPStatus
 
 
 class BillingState(StrEnum):
@@ -39,7 +40,31 @@ class StripeEventType(StrEnum):
     INVOICE_PAYMENT_FAILED = "invoice.payment_failed"
 
 
+class ProblemCode(StrEnum):
+    BILLING_UNAVAILABLE = "billing_unavailable"
+    BILLING_PROVIDER_ERROR = "billing_provider_error"
+    BILLING_CUSTOMER_MISSING = "billing_customer_missing"
+    INVALID_SIGNATURE = "invalid_signature"
+    INVALID_WEBHOOK = "invalid_webhook"
+    UNKNOWN_TENANT = "unknown_tenant"
+
+
 REPORTED_METERS = frozenset({BillableMeter.TRAIN_GPU_SECONDS})  # only GPU seconds reach Stripe before the demo (ADR-034)
+STRIPE_TEST_SECRET_PREFIX = "sk_test_"
+STRIPE_SECRET_KEY = "secret_key"
+STRIPE_WEBHOOK_SECRET = "webhook_secret"
+STRIPE_CHECKOUT_MODE = "subscription"
+STRIPE_EVENT_TENANT_METADATA = "tenant_id"
+STRIPE_PLATFORM_FEE_QUANTITY = 1
+STRIPE_ACTIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing"})
+STRIPE_PAST_DUE_SUBSCRIPTION_STATUSES = frozenset({"past_due", "unpaid", "incomplete"})
+STRIPE_ENDED_SUBSCRIPTION_STATUSES = frozenset({"canceled", "incomplete_expired"})
+STRIPE_WEBHOOK_SIGNATURE_HEADER = "stripe-signature"
+STRIPE_SIGNATURE_TIMESTAMP = "t"
+STRIPE_SIGNATURE_V1 = "v1"
+HTTP_OK = HTTPStatus.OK
+HTTP_BAD_REQUEST = HTTPStatus.BAD_REQUEST
+HTTP_UNPROCESSABLE_ENTITY = HTTPStatus.UNPROCESSABLE_ENTITY
 
 PLATFORM_FEE_USD_PER_ACTIVE_MEMBER = Decimal("9")
 MIN_PLATFORM_FEE_MEMBERS = 1

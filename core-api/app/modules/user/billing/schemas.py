@@ -54,3 +54,18 @@ class EventResult(_Schema):
     event_id: str
     duplicate: bool
     applied: bool
+
+
+class CheckoutSession(_Schema):
+    url: str
+
+
+class PortalSession(_Schema):
+    url: str
+
+
+class WebhookAck(_Schema):
+    received: bool = True
+    handled: bool
+    duplicate: bool = False
+    applied: bool = False

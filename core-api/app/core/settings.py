@@ -188,6 +188,21 @@ class Mail(_Section):
     timeout_seconds: float  # connect and each SMTP command
 
 
+class Billing(_Section):
+    """Stripe test-mode checkout, portal and webhook knobs (app/integrations/billing.py)."""
+
+    mode: Literal["test"]  # only Stripe test mode is supported until ADR-034 changes
+    api_base: str
+    timeout_seconds: float
+    platform_price_id: str  # Stripe price for the $9 active-member platform fee; "" = billing is off
+    train_gpu_seconds_price_id: str  # metered train_gpu_seconds price; "" = billing is off
+    gpu_meter_event_name: str  # Stripe Billing Meter event name for train_gpu_seconds
+    checkout_success_url: str
+    checkout_cancel_url: str
+    portal_return_url: str
+    webhook_tolerance_seconds: int
+
+
 class Observability(_Section):
     otlp_endpoint: str
 
@@ -205,6 +220,7 @@ class SecretPaths(_Section):
     zitadel: Path
     zoho: Path  # {"Servername", "Port", "Username", "Password"}: ZeptoMail SMTP (Vault app-secret/app-backend/zoho)
     webhooks: Path  # {"signing_key"}; optional: without the file webhook endpoints cannot be created or delivered to
+    stripe: Path  # {"secret_key", "webhook_secret"}; optional: without the file billing endpoints answer 503
 
 
 class JobPackages(_Section):
@@ -229,6 +245,7 @@ class Settings(BaseSettings):
     predict: Predict
     job_packages: JobPackages
     mail: Mail
+    billing: Billing
     observability: Observability
     public: Public
     secrets: SecretPaths

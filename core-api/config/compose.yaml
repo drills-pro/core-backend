@@ -13,6 +13,7 @@ secrets:
   zitadel: /var/app-secret/app-backend/zitadel.json
   zoho: /var/app-secret/app-backend/zoho.json
   webhooks: /var/app-secret/app-backend/webhooks.json
+  stripe: /var/app-secret/app-backend/stripe.json
 ray:
   dashboard: http://ray-head:8265
 mlflow:

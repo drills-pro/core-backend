@@ -103,6 +103,18 @@ predict:                     # app/modules/user/deployments: stored predictions 
 
 job_packages:                  # app/core/job_packages.py: the packages log, pruned by the job-packages-audit-purge poller
   audit_keep_per_name: 10      # newest job_package_audit rows kept per package name; older ones are deleted
+billing:                     # app/integrations/billing.py: Stripe test mode only (ADR-034)
+  mode: test
+  api_base: https://api.stripe.com
+  timeout_seconds: 15
+  platform_price_id: ""      # Stripe test price for the $9 active-member platform fee; "" = billing endpoints off
+  train_gpu_seconds_price_id: ""  # Stripe test metered price for train_gpu_seconds; "" = billing endpoints off
+  gpu_meter_event_name: train_gpu_seconds
+  checkout_success_url: http://localhost:5173/w/acme-vision/settings
+  checkout_cancel_url: http://localhost:5173/w/acme-vision/settings
+  portal_return_url: http://localhost:5173/w/acme-vision/settings
+  webhook_tolerance_seconds: 300
+
 mail:                        # app/integrations/mailer.py
   enabled: false             # prod.yaml turns it on; elsewhere invitations return their link instead
   from_address: noreply@drills.pro
@@ -124,3 +136,4 @@ secrets:                     # paths of JSON files, mounted into the pod (Vault 
   zitadel: /var/app-secret/app-backend/zitadel
   zoho: /var/app-secret/app-backend/zoho   # ZeptoMail SMTP; read only when mail.enabled
   webhooks: /var/app-secret/app-backend/webhooks   # {"signing_key"}: optional, webhook delivery is off without it
+  stripe: /var/app-secret/app-backend/stripe       # {"secret_key", "webhook_secret"}: optional, billing is off without it

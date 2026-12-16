@@ -44,10 +44,18 @@ Config never holds a secret value. `secrets:` in `base.yaml` names a file per se
 | `ingest` | `/var/app-secret/app-backend/ingest` | `endpoint`, `access_key`, `secret_key` (staging bucket only; see Datasets) |
 | `zitadel` | `/var/app-secret/app-backend/zitadel` | `USER_ID`, `KEY_ID`, `PRIVATE_KEY` |
 | `zoho` | `/var/app-secret/app-backend/zoho` | `Servername`, `Port`, `Username`, `Password` (ZeptoMail SMTP; `apikey` is unused). Read only when `mail.enabled` (prod.yaml), at each send |
+| `stripe` | `/var/app-secret/app-backend/stripe` | `secret_key` (`sk_test_...` only), `webhook_secret` (`whsec_...`); optional: without the file `/v1/billing/*` answers 503. Test-mode billing only (ADR-034) |
 
 In the cluster the Vault Agent Injector renders one file per key under `app-secret/app-backend/*`
 (k8s `apps/_components/vault-agent`, derived from the ServiceAccount `app-backend`). Locally `scripts/secrets-init.sh` and the bootstrap scripts write the same
 shapes to `.local/secrets/` (gitignored); compose mounts that directory at the cluster path.
+
+**Stripe test mode.** `billing:` in `config/base.yaml` holds non-secret knobs (`mode: test`, `api_base`,
+`platform_price_id`, `train_gpu_seconds_price_id`, Checkout/Portal return URLs, webhook tolerance). Price ids and
+the `stripe` secret file are required for Checkout/Portal; the webhook verifies `stripe-signature` with the
+secret file. Only test-mode keys are accepted. The k8s side needs a Vault secret at
+`app-secret/app-backend/stripe` (keys above) and the two test price ids in `prod.yaml` before billing endpoints
+work; without them they answer 503 and the rest of the app is unaffected.
 
 core-api makes no Vault API calls: the Vault agent sidecar renews the Postgres lease and rewrites
 `/vault/secrets/db` when it has to issue a new user. The k8s side keeps `agent-inject-token` only until
@@ -85,7 +93,7 @@ until the `staging` file exists):
 
 - Probes are HTTP GET `/health` on port 8000 (readiness and liveness). `/health/deps` is the unauthenticated operator smoke check; the auth plan adds `/ready`.
 - Postgres is the per-app CNPG cluster `pg-backend` (host in `prod.yaml`); Vault's `core-app` role must point at the same cluster or logins fail with "password authentication failed".
-- Egress used: Postgres, OTel gateway (the Vault agent sidecar, not core-api, talks to Vault), Ray dashboard, lakeFS, MLflow, Zitadel, and SMTP to ZeptoMail (`smtp.zeptomail.com:587`, invitation emails).
+- Egress used: Postgres, OTel gateway (the Vault agent sidecar, not core-api, talks to Vault), Ray dashboard, lakeFS, MLflow, Zitadel, SMTP to ZeptoMail (`smtp.zeptomail.com:587`, invitation emails), and Stripe test-mode API (`api.stripe.com`, Checkout/Portal/Customers/Meter events) when the `stripe` secret is present.
 - Migrations: see the next section.
 
 ## Migrations: `/migrations` in the image

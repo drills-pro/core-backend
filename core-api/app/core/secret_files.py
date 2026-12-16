@@ -18,6 +18,7 @@ INGEST = "ingest"  # the Ray ingest job's own credential: the staging bucket onl
 # Read only by app/integrations/data_plane, which also reports their health (tests/architecture).
 DATA_PLANE = (LAKEFS, STAGING, INGEST)
 ZOHO = "zoho"  # ZeptoMail SMTP; read only by app/integrations/mailer.py, and only when settings.mail.enabled
+STRIPE = "stripe"  # test-mode Stripe secret key and webhook signing secret
 
 REQUIRED: dict[str, tuple[str, ...]] = {
     "db": ("username", "password"),
@@ -29,7 +30,10 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 }
 
 # Not in REQUIRED, so readiness does not depend on them: the feature that reads one is off while its file is missing.
-OPTIONAL: dict[str, tuple[str, ...]] = {"webhooks": ("signing_key",)}
+OPTIONAL: dict[str, tuple[str, ...]] = {
+    "webhooks": ("signing_key",),
+    STRIPE: ("secret_key", "webhook_secret"),
+}
 
 _cache: dict[str, tuple[Path, int, dict]] = {}
 

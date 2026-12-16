@@ -60,6 +60,7 @@ async def report_monthly_meter(
     period_start = service.current_period_start(now)
     async with TenantConn(tenant_id) as conn:
         usage = await service.monthly_usage(conn, tenant_id, now)
+        account = await service.get_account(conn, tenant_id)
     quantity = usage.train_gpu_seconds
     key = service.meter_idempotency_key(tenant_id, meter, period_start)
     async with TenantConn(tenant_id) as conn:
@@ -80,6 +81,7 @@ async def report_monthly_meter(
             meter=meter.value,
             quantity=claimed.quantity,
             period_start=period_start,
+            customer_id=account.stripe_customer_id if account else None,
         )
     except Exception as exc:
         async with TenantConn(tenant_id) as conn:

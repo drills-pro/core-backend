@@ -1,9 +1,39 @@
+import uuid
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
+from http import HTTPStatus
 
-from app.modules.user.billing.constants import BillableMeter, BillingState
-from app.modules.user.billing.schemas import BillingAccount, BillingEvent, EventResult, MonthlyUsage
+from app.core.db import get_pool
+from app.core.problem import Problem
+from app.core.tenant_conn import TenantConn
+from app.integrations import billing as stripe_client
+from app.core.settings import settings
+from app.modules.user.billing.constants import (
+    STRIPE_ACTIVE_SUBSCRIPTION_STATUSES,
+    STRIPE_ENDED_SUBSCRIPTION_STATUSES,
+    STRIPE_EVENT_TENANT_METADATA,
+    STRIPE_PAST_DUE_SUBSCRIPTION_STATUSES,
+    BillableMeter,
+    BillingState,
+    ProblemCode,
+    StripeEventType,
+)
+from app.modules.user.billing.schemas import (
+    BillingAccount,
+    BillingEvent,
+    CheckoutSession,
+    EventResult,
+    MonthlyUsage,
+    PortalSession,
+    WebhookAck,
+)
 from app.modules.user.usage import UsageResource, UsageUnit
+
+_BILLING_UNAVAILABLE_DETAIL = "billing is not configured"
+_BILLING_PROVIDER_ERROR_DETAIL = "billing provider request failed"
+_BILLING_CUSTOMER_MISSING_DETAIL = "start checkout before opening the billing portal"
+_INVALID_WEBHOOK_DETAIL = "invalid billing webhook event"
+_UNKNOWN_TENANT_DETAIL = "billing webhook does not match a workspace"
 
 _GET_ACCOUNT = (
     "SELECT tenant_id, state, stripe_customer_id, stripe_subscription_id, last_event_created "
@@ -34,8 +64,9 @@ _UPSERT_ACCOUNT_FROM_EVENT = (
     "(tenant_id, state, stripe_customer_id, stripe_subscription_id, last_event_created) "
     "VALUES ($1, $2, $3, $4, $5) "
     "ON CONFLICT (tenant_id) DO UPDATE SET "
-    "state = EXCLUDED.state, stripe_customer_id = EXCLUDED.stripe_customer_id, "
-    "stripe_subscription_id = EXCLUDED.stripe_subscription_id, "
+    "state = EXCLUDED.state, "
+    "stripe_customer_id = COALESCE(EXCLUDED.stripe_customer_id, tenant_billing.stripe_customer_id), "
+    "stripe_subscription_id = COALESCE(EXCLUDED.stripe_subscription_id, tenant_billing.stripe_subscription_id), "
     "last_event_created = EXCLUDED.last_event_created, updated_at = now() "
     "WHERE tenant_billing.last_event_created IS NULL "
     "OR tenant_billing.last_event_created <= EXCLUDED.last_event_created "
@@ -124,3 +155,160 @@ async def record_stripe_event(conn, event: BillingEvent) -> EventResult:
         event.event_created_at,
     )
     return EventResult(event_id=event.event_id, duplicate=False, applied=updated is not None)
+
+
+_ATTACH_CUSTOMER = (
+    "UPDATE tenant_billing SET stripe_customer_id = COALESCE(stripe_customer_id, $2), updated_at = now() "
+    "WHERE tenant_id = $1 "
+    "RETURNING tenant_id, state, stripe_customer_id, stripe_subscription_id, last_event_created"
+)
+_TENANT_FOR_STRIPE = "SELECT billing_tenant_for_stripe($1, $2)"
+
+
+async def attach_customer(conn, tenant_id: str, customer_id: str) -> BillingAccount | None:
+    row = await conn.fetchrow(_ATTACH_CUSTOMER, tenant_id, customer_id)
+    return None if row is None else BillingAccount.model_validate(dict(row))
+
+
+async def tenant_for_stripe(customer_id: str | None, subscription_id: str | None) -> str | None:
+    if not customer_id and not subscription_id:
+        return None
+    async with (await get_pool()).acquire() as conn:
+        found = await conn.fetchval(_TENANT_FOR_STRIPE, customer_id, subscription_id)
+    return None if found is None else str(found)
+
+
+def _invalid_webhook() -> Problem:
+    return Problem(HTTPStatus.BAD_REQUEST, ProblemCode.INVALID_WEBHOOK, _INVALID_WEBHOOK_DETAIL)
+
+
+def _stripe_id(value) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("id")
+    return value if isinstance(value, str) and value else None
+
+
+def _metadata_tenant(obj: dict) -> str | None:
+    metadata = obj.get("metadata")
+    if isinstance(metadata, dict):
+        value = metadata.get(STRIPE_EVENT_TENANT_METADATA)
+        if isinstance(value, str) and value:
+            return value
+    details = obj.get("subscription_details")
+    if isinstance(details, dict):
+        nested = details.get("metadata")
+        if isinstance(nested, dict):
+            value = nested.get(STRIPE_EVENT_TENANT_METADATA)
+            if isinstance(value, str) and value:
+                return value
+    value = obj.get("client_reference_id")
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _state_for(event_type: StripeEventType, obj: dict) -> BillingState:
+    if event_type == StripeEventType.SUBSCRIPTION_DELETED:
+        return BillingState.FREE
+    if event_type == StripeEventType.INVOICE_PAYMENT_FAILED:
+        return BillingState.PAST_DUE
+    if event_type in (StripeEventType.INVOICE_PAID, StripeEventType.CHECKOUT_COMPLETED):
+        return BillingState.ACTIVE
+    status = obj.get("status")
+    if not isinstance(status, str):
+        raise _invalid_webhook()
+    normalized = status.lower()
+    if normalized in STRIPE_ACTIVE_SUBSCRIPTION_STATUSES:
+        return BillingState.ACTIVE
+    if normalized in STRIPE_PAST_DUE_SUBSCRIPTION_STATUSES:
+        return BillingState.PAST_DUE
+    if normalized in STRIPE_ENDED_SUBSCRIPTION_STATUSES:
+        return BillingState.FREE
+    raise _invalid_webhook()
+
+
+def _stripe_problem(error: Exception) -> Problem:
+    if isinstance(error, stripe_client.StripeUnavailable):
+        return Problem(HTTPStatus.SERVICE_UNAVAILABLE, ProblemCode.BILLING_UNAVAILABLE, _BILLING_UNAVAILABLE_DETAIL)
+    return Problem(HTTPStatus.BAD_GATEWAY, ProblemCode.BILLING_PROVIDER_ERROR, _BILLING_PROVIDER_ERROR_DETAIL)
+
+
+async def create_checkout_session(tenant_id: str) -> CheckoutSession:
+    transport = stripe_client.get_transport()
+    async with TenantConn(tenant_id) as conn:
+        account = await ensure_account(conn, tenant_id)
+        customer_id = account.stripe_customer_id
+    try:
+        if not customer_id:
+            customer_id = await transport.create_customer(tenant_id=tenant_id)
+            async with TenantConn(tenant_id) as conn:
+                attached = await attach_customer(conn, tenant_id, customer_id)
+            customer_id = attached.stripe_customer_id if attached and attached.stripe_customer_id else customer_id
+        url = await transport.create_checkout_session(
+            customer_id=customer_id,
+            tenant_id=tenant_id,
+            success_url=settings.billing.checkout_success_url,
+            cancel_url=settings.billing.checkout_cancel_url,
+        )
+    except (stripe_client.StripeUnavailable, stripe_client.StripeError) as e:
+        raise _stripe_problem(e) from e
+    return CheckoutSession(url=url)
+
+
+async def create_portal_session(tenant_id: str) -> PortalSession:
+    async with TenantConn(tenant_id) as conn:
+        account = await get_account(conn, tenant_id)
+    if account is None or not account.stripe_customer_id:
+        raise Problem(
+            HTTPStatus.CONFLICT, ProblemCode.BILLING_CUSTOMER_MISSING, _BILLING_CUSTOMER_MISSING_DETAIL
+        )
+    transport = stripe_client.get_transport()
+    try:
+        url = await transport.create_portal_session(
+            customer_id=account.stripe_customer_id, return_url=settings.billing.portal_return_url
+        )
+    except (stripe_client.StripeUnavailable, stripe_client.StripeError) as e:
+        raise _stripe_problem(e) from e
+    return PortalSession(url=url)
+
+
+async def handle_stripe_event(payload: dict) -> WebhookAck:
+    try:
+        event_type = StripeEventType(str(payload.get("type")))
+    except ValueError:
+        return WebhookAck(received=True, handled=False)
+    event_id = payload.get("id")
+    created = payload.get("created")
+    data = payload.get("data")
+    obj = data.get("object") if isinstance(data, dict) else None
+    if not isinstance(event_id, str) or not event_id or not isinstance(created, (int, float)) or not isinstance(obj, dict):
+        raise _invalid_webhook()
+    customer_id = _stripe_id(obj.get("customer"))
+    is_subscription_object = event_type in (
+        StripeEventType.SUBSCRIPTION_UPDATED,
+        StripeEventType.SUBSCRIPTION_DELETED,
+    )
+    subscription_id = _stripe_id(obj.get("subscription")) or (_stripe_id(obj.get("id")) if is_subscription_object else None)
+    state = _state_for(event_type, obj)
+    tenant_id = _metadata_tenant(obj)
+    if not tenant_id:
+        tenant_id = await tenant_for_stripe(customer_id, subscription_id)
+    if not tenant_id:
+        raise Problem(HTTPStatus.BAD_REQUEST, ProblemCode.UNKNOWN_TENANT, _UNKNOWN_TENANT_DETAIL)
+    try:
+        uuid.UUID(tenant_id)
+    except ValueError as e:
+        raise Problem(HTTPStatus.BAD_REQUEST, ProblemCode.UNKNOWN_TENANT, _UNKNOWN_TENANT_DETAIL) from e
+    event = BillingEvent(
+        event_id=event_id,
+        tenant_id=tenant_id,
+        event_type=event_type,
+        state=state,
+        event_created_at=datetime.fromtimestamp(int(created), UTC),
+        stripe_customer_id=customer_id,
+        stripe_subscription_id=subscription_id,
+        payload=payload,
+    )
+    async with TenantConn(tenant_id) as conn:
+        result = await record_stripe_event(conn, event)
+    return WebhookAck(received=True, handled=True, duplicate=result.duplicate, applied=result.applied)
