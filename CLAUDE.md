@@ -107,6 +107,11 @@ A change to `config/prod.yaml`, secret file names or keys, the image's port or p
 `k8s` change (skill `k8s-contract`). Do not edit or push the `k8s` repo from here without being asked: a
 push there deploys to production.
 
+A change to an API route, request/response shape or behavior the app uses requires checking
+`../customer-frontend` (screens, generated `src/shared/api/schema.d.ts`, `CLAUDE.md` and docs); if the
+frontend changed first, check the matching route, contract tests and OpenAPI snapshot here. Update
+`../planning/` when design or status changes.
+
 ## Admin console (test-console)
 
 `test-console/` is the staff console for the `/v1/admin` API (console.drills.pro). A change here that an operator

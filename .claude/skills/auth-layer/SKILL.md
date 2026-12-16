@@ -5,7 +5,7 @@ description: The authentication and authorization rework for core-api (principal
 
 # Auth layer rework
 
-Source of truth: `../planning/design/04-identity-tenancy-authz.md`, ADR-021/024/026 in `../planning/decisions/13-decisions.md`, tasks DRILLS-23/24/37/38/39 in `../planning/history/21-sprint-1-spec.md` and `../planning/history/23-sprint-2-spec.md`. Re-read them; they change.
+Source of truth: `../planning/design/04-identity-tenancy-authz.md`, ADR-021/024/026 in `../planning/decisions/13-decisions.md`, tasks DRILLS-23/24/37/38/39 in `../planning/history/21-sprint-1-spec.md` and `../planning/history/23-sprint-2-spec.md`; current built state is `../planning/STATUS.md`. Re-read them; they change.
 
 ## State of the code vs the plan
 
@@ -21,15 +21,19 @@ Also done (2026-10-21): `core/authz/` (closed `Action` enum, one role table, `re
 test); `tenant_members` module (members, invitations, ownership offers, leave) and `tenants` module (read, rename,
 soft delete, restore); `/v1/me` capabilities; idempotent `POST /v1/tenants`. Rules and routes: planning 04 and 05.
 
+Done in `20261213160628_db_first_admin.sql`: `platform_admins` (read-only to the app, seeded by an operator) backs
+`get_platform_admin`, with the `platform_admin` Zitadel role claim kept as break-glass so a deployment cannot lock itself
+out; the admin routes read and write Postgres only (`admin_tenant_stats`, `admin_tenant_owners`, `admin_tenant_members`)
+and the Zitadel org helpers are gone.
+
 Still to do, in order:
 
-1. Test harness with two tenants and two principals (today `tests/core/authz` fakes the pool).
-2. Issuer allowlist and `realms`; MFA `amr` on the platform-admin gate. Done in `20261213160628_db_first_admin.sql`: `platform_admins`
-   (read-only to the app, seeded by an operator) now backs `get_platform_admin`, with the `platform_admin` Zitadel role
-   claim kept as break-glass so a deployment cannot lock itself out; the admin routes read and write Postgres only
-   (`admin_tenant_stats`, `admin_tenant_owners`, `admin_tenant_members`) and the Zitadel org helpers are gone.
-3. `consents` ledger and Turnstile on tenant creation (Turnstile needs a secret file and a `k8s` change); the 30-day tenant purge after soft delete.
-4. BFF endpoints (login, callback, logout, refresh, CSRF) and `sessions`: **out of scope for now**; frontends use the bearer token.
+1. Test harness with two tenants and two principals (today `tests/core/authz` fakes the pool); issuer allowlist and `realms`,
+   plus MFA `amr` on the platform-admin gate.
+2. `consents` ledger and Turnstile on tenant creation (Turnstile needs a secret file and a `k8s` change); the 30-day tenant purge
+   after soft delete.
+3. BFF endpoints (login, callback, logout, refresh, CSRF) and `sessions`: not built; the SPA uses OIDC PKCE bearer tokens
+   directly, and ADR-024 is still awaiting the decision to keep or supersede it (see `../planning/STATUS.md`).
 
 `POST /v1/tenants` replaced `POST /v1/auth/signup`, so `customer-frontend` must call it (and `/v1/me`) instead.
 

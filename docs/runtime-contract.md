@@ -7,8 +7,8 @@ repo needs a matching change.
 ## Image
 
 `ghcr.io/drills-pro/core-backend/core-api`, port 8000, built from `core-api/Dockerfile` by
-`.github/workflows/docker-publish.yml`, which calls `k8s/.github/workflows/bump-image.yml` with the
-digest. The k8s repo pins by digest.
+`.github/workflows/docker-publish.yml`, whose deploy job pins the built digest directly in the k8s repo
+(`K8S_REPO_PAT`, inline steps because a cross-repo reusable workflow call is not resolved by GitHub). The k8s repo pins by digest.
 
 ## Configuration: `core-api/config/*.yaml`
 
@@ -73,7 +73,7 @@ until the `staging` file exists):
   (`predict.*`), so no k8s change is needed; a bucket lifecycle rule on `predictions/` (older than the background retention)
   would also catch the rare object a purge cannot see.
 - Egress: core-api to the staging store (if not lakeFS's own S3), Ray to the staging store.
-- The ingest job is the `ray_jobs` package (`ray-jobs/`, its own `pyproject.toml`), one entrypoint per job type: `python -m ray_jobs.entrypoints.<upload_images|upload_csv|huggingface>`. It runs in the **Ray image**, not core-api's: that image must have Python >= 3.11, `pyarrow`, `Pillow` and `boto3`. The cluster's image is the stock `rayproject/ray:2.60.0…-py311-cu128`, which does not carry them, so `ray-jobs/Dockerfile` builds the same base plus these dependencies (workflow `.github/workflows/ray-jobs-image.yml` pushes `ghcr.io/drills-pro/core-backend/ray-jobs:<sha>`). Put its digest in k8s `apps/ray/app/raycluster.yaml` for head and worker by hand (that restarts the head and the GPU worker, and the `ray` namespace needs an `imagePullSecret` for ghcr). Job code still ships as the zip; only dependencies are baked in.
+- The ingest job is the `ray_jobs` package (`ray-jobs/`, its own `pyproject.toml`), one entrypoint per job type: `python -m ray_jobs.entrypoints.<upload_images|upload_csv|huggingface>`. It runs in the **Ray image**, not core-api's: that image must have Python >= 3.11, `pyarrow`, `Pillow` and `boto3`. The cluster's image is the stock `rayproject/ray:2.60.0…-py311-cu128`, which does not carry them, so `ray-jobs/Dockerfile` builds the same base plus these dependencies (workflow `.github/workflows/ray-jobs-image.yml` pushes `ghcr.io/drills-pro/core-backend/ray-jobs:<sha>`). Put its digest in k8s `apps/ray/app/raycluster.yaml` for the worker by hand; the `ray` namespace needs an `imagePullSecret` for ghcr. KubeRay updates the head pod, but changing only a worker container image did not replace existing worker pods at the 2026-12-16 live check, so restart/recreate the worker pods (or RayCluster) and verify their image digests before relying on the new image. Job code still ships as the zip; only dependencies are baked in.
 - **What it reads:** the job spec, see [job-spec.md](job-spec.md), as one JSON argv.
 - **How it reaches Ray:** the core-api image carries `ray-jobs/ray_jobs`, `ray-training/ray_core` and `ray-serving/ray_serving` at `/ray-jobs/...`, `/ray-training/...`, `/ray-serving/...`. `app/integrations/data_plane/job_package.py` zips a package deterministically and stages it once per code version in the staging bucket as `jobs/<ray-jobs|ray-training|ray-serving>-<sha256>.zip` (CI does the same through `job-packages.yml`, which also calls the package's target endpoint with the key; a version is a candidate until its smoke job passes, and then the `package-targets` poller makes it the stable one). `data_plane/job_submit.submit` puts a presigned GET of the stable zip (and of the task bundle's zip, for training) in the Ray job's `runtime_env.py_modules` through `compute.submit`; the entrypoint is `python -m <module> <spec json>`, so the package is on the import path and the params are plain argv. The job gets no new credential for this. Baking a package into the Ray image keeps the same module names and removes the download.
 - **k8s:** for the code move, none. For the data plane itself see below and k8s `docs/operations.md` ("Dataset data plane").
@@ -83,7 +83,7 @@ until the `staging` file exists):
 
 ## Other expectations of the cluster
 
-- Probes are `tcpSocket` today. `/health` (liveness) and `/health/deps` exist; the auth plan adds `/ready`.
+- Probes are HTTP GET `/health` on port 8000 (readiness and liveness). `/health/deps` is the unauthenticated operator smoke check; the auth plan adds `/ready`.
 - Postgres is the per-app CNPG cluster `pg-backend` (host in `prod.yaml`); Vault's `core-app` role must point at the same cluster or logins fail with "password authentication failed".
 - Egress used: Postgres, OTel gateway (the Vault agent sidecar, not core-api, talks to Vault), Ray dashboard, lakeFS, MLflow, Zitadel, and SMTP to ZeptoMail (`smtp.zeptomail.com:587`, invitation emails).
 - Migrations: see the next section.

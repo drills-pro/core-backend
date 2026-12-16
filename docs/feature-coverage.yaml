@@ -108,7 +108,6 @@ entries:
   tests:
   - task-bundles/tasks/image-classification/tests/test_train.py::test_classification_trains_exports_and_reports
   - ray-training/tests/test_metrics.py::test_top1_top5_and_confusion
-  note: ray-training tests are not run by .github/workflows/tests.yml (see JOB-27).
 - id: TRN-09
   area: training
   title: Object detection trainer (RT-DETRv2) to ONNX with mAP50 and mAP50-95
@@ -826,7 +825,6 @@ entries:
   tests:
   - ray-serving/tests/test_model.py::test_a_loaded_model_ranks_the_classes
   - ray-serving/tests/test_model.py::test_a_missing_model_is_model_load_failed_and_an_unknown_function_is_its_own_code
-  note: ray-serving tests are not run by .github/workflows/tests.yml (see JOB-27).
 - id: SRV-03
   area: serving
   title: Task adapters (classification softmax, detection boxes, text tokenize) from the manifest
