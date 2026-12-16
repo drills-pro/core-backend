@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import NamedTuple
 
-from fastapi import Header
+from fastapi import Header, Request
 
 from app.core.authz.deps import authorize
 from app.core.authz.policy import Action, CallSource, Scope, TenantStatus
@@ -109,6 +109,7 @@ def require_caller(scope: Scope, action: Action):
     key_dependency = require_key(scope)
 
     async def dependency(
+        request: Request,
         authorization: str | None = Header(default=None),
         x_project_id: str | None = Header(default=None),
         x_tenant_id: str | None = Header(default=None),
@@ -119,7 +120,7 @@ def require_caller(scope: Scope, action: Action):
         if not member:
             return await key_dependency(authorization, x_project_id)
         claims = await get_optional_claims(authorization)
-        tenant_id = await resolve_tenant_id(claims, x_tenant_id)
+        tenant_id = await resolve_tenant_id(claims, x_tenant_id, request)
         actor = resolve_actor(claims, x_user_id)
         try:
             project_id = uuid.UUID(x_project_id or "")

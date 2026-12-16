@@ -1,13 +1,20 @@
 import uuid
 from http import HTTPStatus
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from starlette.concurrency import run_in_threadpool
 
 from app.core.auth import Claims, dev_header, verify_token
 from app.core.db import get_pool
 from app.core.problem import Problem, ProblemCode, not_found
 from app.core.tracing import tag_current_span
+
+MEMBER_CONTEXT_STATE = "authz.member"
+
+
+def member_context(request: Request) -> tuple[str, str] | None:
+    """The (tenant, principal) a verified member request resolved to, set only after membership passed."""
+    return getattr(request.state, MEMBER_CONTEXT_STATE, None)
 
 
 async def _member_tenant(sub: str, requested: str | None) -> str:
@@ -46,7 +53,7 @@ async def get_optional_claims(authorization: str | None = Header(default=None)) 
     return await run_in_threadpool(verify_token, authorization.removeprefix("Bearer "))
 
 
-async def resolve_tenant_id(claims: Claims | None, x_tenant_id: str | None) -> str:
+async def resolve_tenant_id(claims: Claims | None, x_tenant_id: str | None, request: Request | None = None) -> str:
     """Real Zitadel JWT when present (req/02 FR1: verify a token, never
     trust a client-supplied header) — this is what the frontend's genuine
     OIDC login sends. Falls back to the X-Tenant-Id dev header when no
@@ -55,6 +62,8 @@ async def resolve_tenant_id(claims: Claims | None, x_tenant_id: str | None) -> s
     different callers."""
     if claims is not None:
         tenant_id = await _member_tenant(claims.subject, x_tenant_id)
+        if request is not None:
+            setattr(request.state, MEMBER_CONTEXT_STATE, (tenant_id, claims.subject))
     else:
         tenant_id = dev_header(x_tenant_id, TENANT_HEADER)
     tag_current_span(tenant_id=tenant_id)
@@ -68,8 +77,9 @@ def resolve_actor(claims: Claims | None, x_user_id: str | None) -> str:
 async def get_tenant_id(
     claims: Claims | None = Depends(get_optional_claims),
     x_tenant_id: str | None = Header(default=None),
+    request: Request = None,
 ) -> str:
-    return await resolve_tenant_id(claims, x_tenant_id)
+    return await resolve_tenant_id(claims, x_tenant_id, request)
 
 
 async def get_actor(

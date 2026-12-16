@@ -9,9 +9,11 @@ class UsageResource(StrEnum):
     STORAGE_DATASET = "storage_dataset"
     STORAGE_MODEL = "storage_model"
     INFERENCE = "inference"
+    MEMBER_ACTIVE = "member_active"
 
 
 class UsageUnit(StrEnum):
     GPU_SECONDS = "gpu_seconds"
     REQUESTS = "requests"
     BYTES = "bytes"
+    MEMBER_DAYS = "member_days"

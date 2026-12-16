@@ -125,6 +125,7 @@ def create_app() -> FastAPI:
     auth_log.setup()
     pipeline_log.setup()
     problem.install(app)
+    app.middleware("http")(usage.member_activity_middleware)
     for router in ROUTERS:
         app.include_router(router)
     return app

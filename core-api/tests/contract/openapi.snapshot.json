@@ -6700,7 +6700,8 @@
           "training",
           "storage_dataset",
           "storage_model",
-          "inference"
+          "inference",
+          "member_active"
         ],
         "title": "UsageResource",
         "type": "string"
