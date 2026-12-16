@@ -14,7 +14,7 @@ from app.core.task_catalog import TASK_AUGMENTATIONS, Augmentation, LrSchedule, 
 REVISION = re.compile(r"^[0-9a-f]{40}$")  # a commit sha, never a branch that moves
 DISPLAY_NAME_MAX = 60  # a preset's name for people, in the console and to customers
 DESCRIPTION_MAX = 300  # what the preset is for, in plain words
-CATALOG_ONLY = frozenset({"display_name", "description"})  # what people read about a preset; no training job copies them
+CATALOG_ONLY = frozenset({"display_name", "description", "estimated_gpu_minutes"})  # what people read about a preset; no training job copies them
 
 
 class HyperparameterRange(BaseModel):
@@ -49,6 +49,7 @@ class Recipe(BaseModel):
     gpu: float = Field(ge=0)
     vram_gb: float | None = Field(default=None, gt=0)  # GPU memory the run may hold, in GiB; the trainer caps itself at it
     max_runtime_s: int = Field(gt=0)
+    estimated_gpu_minutes: int = Field(default=0, ge=0)  # UI-only cold-start estimate, never used for admission
     hyperparameters: HyperparameterLimits | dict[str, Any]
     lr_schedule: LrSchedule = LrSchedule.CONSTANT
     warmup_fraction: float = Field(default=0, ge=0, lt=1)  # of the run's steps, linear from 0 to learning_rate

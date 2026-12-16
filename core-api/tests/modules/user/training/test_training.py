@@ -25,6 +25,7 @@ from tests.support import PROJECT, FakeConn, access, make_client, patch_tenant_c
 from tests.support.check_mirror import assert_mirrors
 from tests.support.presets import LIMITS, preset_row
 from tests.support.task_types import seeded
+from tests.core.test_plan_limits import row as plan_row
 from tests.support.job_table import FakeJobTable, patch
 
 BASE = f"/v1/projects/{PROJECT}/training-runs"
@@ -399,6 +400,83 @@ def test_a_submit_that_fails_stops_the_job_and_fails_the_run_with_a_503(monkeypa
     assert failed[2] == TrainingStatus.FAILED and failed[4]["code"] == FailureCode.INTERNAL
 
 
+# ---- GPU-minute admission for free workspaces ----
+
+def free_conn(monkeypatch, used_seconds, **conn_kw):
+    conn = make_conn(monkeypatch, **conn_kw)
+    conn.rows["FROM plan_limits"] = plan_row(plan_tier="free", gpu_minutes={"included_gpu_minutes_per_month": 100})
+    conn.vals["SUM(quantity)"] = used_seconds
+    return conn
+
+
+def test_a_free_run_with_no_gpu_credit_left_is_402_and_submits_nothing(monkeypatch):
+    gw = Gateway(monkeypatch)
+    conn = free_conn(monkeypatch, 6000)
+    with pytest.raises(Problem) as err:
+        create()
+    assert (err.value.status_code, err.value.code) == (402, ProblemCode.QUOTA_EXHAUSTED)
+    assert gw.spec is None and not any(sql.startswith("INSERT INTO training_runs") for sql, _ in conn.calls)
+
+
+def test_a_free_run_is_clamped_to_the_remaining_gpu_seconds(monkeypatch):
+    gw = Gateway(monkeypatch)
+    conn = free_conn(monkeypatch, 5700)
+    create()
+    assert gw.spec.resources.max_runtime_s == 300
+    insert = next(args for sql, args in conn.calls if sql.startswith("INSERT INTO training_runs"))
+    assert insert[13]["resources"]["max_runtime_s"] == 300  # the stored spec and the submitted one agree
+
+
+def test_a_fractional_gpu_run_clamps_on_its_gpu_fraction(monkeypatch):
+    gw = Gateway(monkeypatch)
+    conn = free_conn(monkeypatch, 5700)
+    conn.rows["FROM task_presets"] = preset_row(gpu=0.5)
+    create()
+    assert gw.spec.resources.max_runtime_s == 600
+
+
+def test_a_pro_run_skips_the_free_gpu_allowance(monkeypatch):
+    gw = Gateway(monkeypatch)
+    conn = make_conn(monkeypatch)
+    conn.rows["FROM plan_limits"] = plan_row(plan_tier="pro", gpu_minutes={"included_gpu_minutes_per_month": 0})
+    conn.vals["SUM(quantity)"] = 1_000_000
+    create()
+    assert gw.spec.resources.max_runtime_s == preset_row()["max_runtime_s"]
+    assert not any("SUM(quantity)" in sql for sql, _ in conn.calls)
+
+
+def test_a_cpu_only_preset_does_not_spend_gpu_credit(monkeypatch):
+    gw = Gateway(monkeypatch)
+    conn = free_conn(monkeypatch, 1_000_000)
+    conn.rows["FROM task_presets"] = preset_row(gpu=0)
+    create()
+    assert gw.spec.resources.max_runtime_s == preset_row()["max_runtime_s"]
+    assert not any("SUM(quantity)" in sql for sql, _ in conn.calls)
+
+
+def test_an_idempotent_replay_under_the_lock_skips_gpu_admission(monkeypatch):
+    gw = Gateway(monkeypatch)
+    conn = free_conn(monkeypatch, 6000)
+    seen = {"key_lookups": 0}
+
+    async def fetchrow(sql, *args):
+        conn.calls.append((sql, args))
+        if "idempotency_key = $2" in sql:
+            seen["key_lookups"] += 1
+            return run_row() if seen["key_lookups"] > 1 else None
+        if "FROM task_presets" in sql:
+            return preset_row()
+        if "FROM task_types" in sql:
+            return seeded(args[0])
+        if "FROM plan_limits" in sql:
+            return None
+        return {"dataset_id": DATASET, "lakefs_commit": "c0ffee"}
+
+    conn.fetchrow = fetchrow
+    assert create().id == RUN and gw.spec is None
+    assert not any("SUM(quantity)" in sql for sql, _ in conn.calls)
+
+
 # ---- lifecycle: the sweep drives decide -> effects -> persist, against a table that enforces the compare-and-set ----
 
 def test_a_finished_run_cannot_move_again():
@@ -719,6 +797,7 @@ def test_presets_route_lists_the_projects_task_presets(monkeypatch, dev_headers)
     patch_tenant_conn(monkeypatch, conn, preset_service)
     r = client.get(f"/v1/projects/{PROJECT}/training-presets")
     assert r.status_code == 200 and [p["name"] for p in r.json()] == ["small"]
+    assert r.json()[0]["estimated_gpu_minutes"] == 15
     assert conn.calls[-1][1] == (TaskType.IMAGE_CLASSIFICATION,)  # asked for this task's presets only
 
 

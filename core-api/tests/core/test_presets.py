@@ -1,4 +1,7 @@
 """task_presets: what an admin may write, and how a row becomes a TaskPreset."""
+import json
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -101,3 +104,13 @@ def test_a_job_spec_declares_every_recipe_field_it_copies_the_way_the_recipe_doe
         mine = TrainPayload.model_fields[name]  # a recipe field the payload lacks fails here
         if name not in _SPEC_OWN:
             assert (mine.annotation, mine.metadata) == (field.annotation, field.metadata), name
+
+
+def test_every_shipped_bundle_declares_an_estimated_gpu_minutes_for_each_preset():
+    """The estimate is UI-only, but every preset in every manifest carries one."""
+    root = Path(__file__).parents[3] / "task-bundles" / "tasks"
+    manifests = sorted(root.glob("*/manifest.json"))
+    assert manifests
+    for path in manifests:
+        for item in json.loads(path.read_text())["presets"]:
+            assert isinstance(item.get("estimated_gpu_minutes"), int) and item["estimated_gpu_minutes"] >= 0, (path, item["name"])

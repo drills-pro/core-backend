@@ -82,7 +82,8 @@
         "image_size": 224
       },
       "display_name": "Quick",
-      "description": "Fastest to train. A good first try for a small or simple dataset."
+      "description": "Fastest to train. A good first try for a small or simple dataset.",
+      "estimated_gpu_minutes": 15
     },
     {
       "name": "medium",
@@ -119,7 +120,8 @@
         "image_size": 224
       },
       "display_name": "Balanced",
-      "description": "A good mix of speed and accuracy for most datasets."
+      "description": "A good mix of speed and accuracy for most datasets.",
+      "estimated_gpu_minutes": 25
     },
     {
       "name": "large",
@@ -156,7 +158,8 @@
         "image_size": 224
       },
       "display_name": "Most accurate",
-      "description": "Takes the longest to train and is usually the most accurate. Use it when accuracy matters most."
+      "description": "Takes the longest to train and is usually the most accurate. Use it when accuracy matters most.",
+      "estimated_gpu_minutes": 45
     }
   ],
   "requires": [

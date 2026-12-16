@@ -54,6 +54,7 @@ class PresetSummary(BaseModel):
     gpu: float
     vram_gb: float | None = None
     max_runtime_s: int
+    estimated_gpu_minutes: int
     # bounds, for a task from before bundles; default values, for a bundle task (its bundle's JSON Schema bounds them)
     hyperparameters: HyperparameterLimits | dict[str, Any] = Field(union_mode="left_to_right")
     lr_schedule: LrSchedule

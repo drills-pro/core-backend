@@ -3716,6 +3716,11 @@ export interface components {
              * @default 0
              */
             early_stopping_patience: number;
+            /**
+             * Estimated Gpu Minutes
+             * @default 0
+             */
+            estimated_gpu_minutes: number;
             /** Gpu */
             gpu: number;
             hyperparameters: components["schemas"]["HyperparameterLimits"];
@@ -3749,6 +3754,8 @@ export interface components {
             display_name?: string | null;
             /** Early Stopping Patience */
             early_stopping_patience: number;
+            /** Estimated Gpu Minutes */
+            estimated_gpu_minutes: number;
             /** Gpu */
             gpu: number;
             /** Hyperparameters */
@@ -4218,6 +4225,11 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /**
+             * Estimated Gpu Minutes
+             * @default 0
+             */
+            estimated_gpu_minutes: number;
             /** Gpu */
             gpu: number;
             /** Hyperparameters */

@@ -4120,6 +4120,12 @@
             "title": "Early Stopping Patience",
             "type": "integer"
           },
+          "estimated_gpu_minutes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Estimated Gpu Minutes",
+            "type": "integer"
+          },
           "gpu": {
             "minimum": 0.0,
             "title": "Gpu",
@@ -4236,6 +4242,10 @@
             "title": "Early Stopping Patience",
             "type": "integer"
           },
+          "estimated_gpu_minutes": {
+            "title": "Estimated Gpu Minutes",
+            "type": "integer"
+          },
           "gpu": {
             "title": "Gpu",
             "type": "number"
@@ -4295,6 +4305,7 @@
           "memory_bytes",
           "gpu",
           "max_runtime_s",
+          "estimated_gpu_minutes",
           "hyperparameters",
           "lr_schedule",
           "warmup_fraction",
@@ -5333,6 +5344,12 @@
             "default": true,
             "title": "Enabled",
             "type": "boolean"
+          },
+          "estimated_gpu_minutes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Estimated Gpu Minutes",
+            "type": "integer"
           },
           "gpu": {
             "minimum": 0.0,

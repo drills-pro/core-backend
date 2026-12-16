@@ -6,14 +6,15 @@ can still be stopped; the row is written before the submit, so the gateway can c
 """
 import logging
 import uuid
+from decimal import Decimal
 from functools import partial
 from http import HTTPStatus
 
 
 from app.core import audit, job_packages, plan_limits, presets, task_types
 from app.core.authz import AuthzContext
-from app.core.enums import JobPackageName, TaskType
-from app.core.idempotency import Cap, check_cap, insert_capped, replay
+from app.core.enums import JobPackageName, PlanTier, TaskType
+from app.core.idempotency import LOCK_TENANT_SQL, Cap, check_cap, insert_once, replay
 from app.core.job_packages import JobPackage, task_package_name
 from app.core.problem import Problem, not_found
 from app.core.task_types import TaskInfo
@@ -27,18 +28,27 @@ from app.modules.user.training.constants import (
     AuditAction,
     EntityType,
     INFLIGHT_STATUSES,
+    QUOTA_EXHAUSTED_DETAIL,
+    SECONDS_PER_MINUTE,
     START_FAILED_DETAIL,
     TOO_MANY_RUNS_DETAIL,
     TRAINING_LOCK_PREFIX,
     ProblemCode,
 )
 from app.modules.user.training.schemas import TrainingRun, TrainingRunCreate
+from app.modules.user.usage import UsageResource, UsageUnit
 
 logger = logging.getLogger(__name__)
 
 _BY_KEY = "SELECT * FROM training_runs WHERE project_id = $1 AND idempotency_key = $2"
 _INFLIGHT_COUNT = "SELECT count(*) FROM training_runs WHERE tenant_id = $1 AND status = ANY($2)"
 _INFLIGHT_STATUSES = [str(s) for s in INFLIGHT_STATUSES]
+_GPU_SECONDS_USED = (
+    "SELECT COALESCE(SUM(quantity), 0) FROM usage_events "
+    "WHERE tenant_id = $1 AND resource_type = $2 AND unit = $3 "
+    "AND occurred_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' "
+    "AND occurred_at < (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month') AT TIME ZONE 'UTC'"
+)
 _CAP = Cap(TRAINING_LOCK_PREFIX, _INFLIGHT_COUNT, plan_limits.max_training_runs, ProblemCode.TOO_MANY_RUNS, TOO_MANY_RUNS_DETAIL)
 _INSERT = (
     "INSERT INTO training_runs (id, tenant_id, project_id, idempotency_key, ray_job_id, mlflow_run_id, dataset_ref, "
@@ -77,6 +87,24 @@ def _same_request(row, body: TrainingRunCreate) -> bool:
 
 def _replay(row, body: TrainingRunCreate) -> TrainingRun:
     return TrainingRun.model_validate(dict(replay(row, lambda r: _same_request(r, body), ProblemCode.IDEMPOTENCY_MISMATCH)))
+
+
+async def _admit_gpu(conn, tenant_id: str, spec):
+    """Clamp a free workspace's run to the GPU minutes left this calendar month; zero credit is 402 quota_exhausted.
+    Runs on CPU-only presets spend no GPU credit and are not capped. Pro and enterprise skip the free allowance."""
+    plan = await plan_limits.for_tenant(conn, tenant_id)
+    gpu = Decimal(str(spec.resources.gpu))
+    if plan is None or plan.plan_tier is not PlanTier.FREE or gpu <= 0:
+        return spec
+    included = Decimal(plan.gpu_minutes.included_gpu_minutes_per_month * SECONDS_PER_MINUTE)
+    used = Decimal(str(await conn.fetchval(_GPU_SECONDS_USED, tenant_id, UsageResource.TRAINING, UsageUnit.GPU_SECONDS)))
+    allowed_s = int((included - used) / gpu)
+    if allowed_s < 1:
+        raise Problem(HTTPStatus.PAYMENT_REQUIRED, ProblemCode.QUOTA_EXHAUSTED, QUOTA_EXHAUSTED_DETAIL)
+    max_runtime_s = min(spec.resources.max_runtime_s, allowed_s)
+    if max_runtime_s == spec.resources.max_runtime_s:
+        return spec
+    return spec.model_copy(update={"resources": spec.resources.model_copy(update={"max_runtime_s": max_runtime_s})})
 
 
 async def _fail_unstarted(ctx: AuthzContext, run_id: uuid.UUID, mlflow_run_id: str, project_id: uuid.UUID) -> None:
@@ -119,8 +147,16 @@ async def create_run(ctx: AuthzContext, project_id: uuid.UUID, body: TrainingRun
         raise job_lifecycle.start_failed(e, ProblemCode.START_FAILED, START_FAILED_DETAIL, f"training run {run_id}")
 
     async with TenantConn(tenant_id) as conn:
-        row, created = await insert_capped(
-            conn, _CAP, tenant_id, (_INFLIGHT_STATUSES,), _INSERT,
+        # One lock covers the idempotent replay, the concurrency cap, the GPU allowance and the insert: a retry whose
+        # winner already landed replays instead of being refused at the cap, and concurrent creates cannot over-admit.
+        await conn.fetchval(LOCK_TENANT_SQL, f"{TRAINING_LOCK_PREFIX}{tenant_id}")
+        existing = await conn.fetchrow(_BY_KEY, project_id, idempotency_key)
+        if existing is not None:
+            return _replay(existing, body)
+        await check_cap(conn, _CAP, tenant_id, _INFLIGHT_STATUSES)
+        spec = await _admit_gpu(conn, tenant_id, spec)
+        row, created = await insert_once(
+            conn, _INSERT,
             (run_id, tenant_id, project_id, idempotency_key, spec.job_id, started.run_id, str(body.dataset_version_id),
              spec.payload.model_dump(mode="json")["hyperparameters"], version.dataset_id, version.lakefs_commit, body.dataset_version_id,
              task, preset.name, spec.model_dump(mode="json"), package.sha256, token and token.hash, bundle and bundle.sha256),
