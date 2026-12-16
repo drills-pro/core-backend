@@ -1,12 +1,14 @@
 """model-registry routes: allowed role, denied role (403 + action), no access (404), other tenant (404)."""
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
 import pytest
 
-from app.core.authz import Action, TenantRole, Visibility
+from app.core.authz import Action, AuthzContext, TenantRole, Visibility
 from app.modules.user.model_registry import routes, service
-from tests.support import PROJECT, FakeConn, access, make_client, patch_tenant_conn
+from app.modules.user.model_registry.constants import AuditAction, EntityType
+from tests.support import PROJECT, TENANT, FakeConn, access, make_client, patch_tenant_conn
 
 MODEL = uuid.uuid4()
 BASE = f"/v1/projects/{PROJECT}/models"
@@ -100,3 +102,18 @@ def test_download_of_an_unknown_version_is_404(call):
 
 def test_promote_is_gone(call):
     assert call("post", f"{BASE}/{MODEL}/promote", ADMIN, params={"stage": "Production"}).status_code == 404
+
+
+def test_download_writes_a_download_audit_row(monkeypatch):
+    conn = FakeConn(val=PROJECT)
+    patch_tenant_conn(monkeypatch, conn, service)
+    resp, client = FakeResponse(), FakeClient()
+
+    async def open_file(tenant, project, run, name):
+        return client, resp
+
+    monkeypatch.setattr(service.data_plane, "open_model_file", open_file)
+    ctx = AuthzContext(TENANT, "u1", TenantRole.ADMIN, PROJECT, frozenset())
+    asyncio.run(service.open_download(ctx, PROJECT, MODEL, service.DownloadFile.MODEL))
+    audits = [args for sql, args in conn.calls if sql.startswith("INSERT INTO audit_log")]
+    assert [(a[3], a[4], a[5]) for a in audits] == [(AuditAction.DOWNLOAD, EntityType.MODEL_VERSION, str(MODEL))]

@@ -6,6 +6,7 @@ import pytest
 from app.modules.user.deployments import model_predict
 from app.modules.user.deployments.status import VERSION_LIVE_STATUSES, DeploymentStatus
 from app.modules.user.model_registry import service as registry
+from app.modules.user.model_registry.constants import SYSTEM_ACTOR, AuditAction, EntityType
 from tests.db.test_deployments_db import rejected
 
 LINK = (
@@ -104,5 +105,26 @@ def test_a_model_name_is_unique_per_project_and_an_api_key_cannot_name_a_missing
         with pytest.raises(asyncpg.ForeignKeyViolationError):
             await t.conn.execute(
                 "INSERT INTO api_key_models (key_id, tenant_id, model_id) SELECT id, tenant_id, gen_random_uuid() FROM api_keys WHERE tenant_id = $1", t.a)
+
+    t.run(go())
+
+
+def test_record_version_writes_one_audit_row_visible_only_to_its_tenant(two_tenants):
+    t = two_tenants
+
+    async def go():
+        project, run, tenant = await t.conn.fetchrow("SELECT project_id, id, tenant_id::text FROM training_runs WHERE tenant_id = $1", t.a)
+        registered = registry.RegisteredVersion(mlflow_model_name="audited", mlflow_version="9")
+        async with t.as_tenant(t.a) as conn:
+            version = await registry.record_version(conn, tenant, project, run, registered)
+            await registry.record_version(conn, tenant, project, run, registered)
+            rows = await conn.fetch(
+                "SELECT actor, project_id, action, entity_type, entity_id FROM audit_log WHERE entity_id = $1", str(version.id)
+            )
+            assert [(r["actor"], r["project_id"], r["action"], r["entity_type"]) for r in rows] == [
+                (SYSTEM_ACTOR, project, AuditAction.CREATE, EntityType.MODEL_VERSION)
+            ]
+        async with t.as_tenant(t.b) as conn:
+            assert await conn.fetchval("SELECT count(*) FROM audit_log WHERE entity_id = $1", str(version.id)) == 0
 
     t.run(go())

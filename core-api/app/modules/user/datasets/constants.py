@@ -48,6 +48,8 @@ SYSTEM_ACTOR = "system"  # audit actor for what the background sweeps do
 class AuditAction(StrEnum):
     CREATE = "create"
     IMPORT_CREATED = "import_created"
+    IMPORT_STARTED = "import_started"
+    IMPORT_CANCELLED = "import_cancelled"
     IMPORT_COMMITTED = "import_committed"
     IMPORT_DISCARDED = "import_discarded"
     IMPORT_EXPIRED = "import_expired"

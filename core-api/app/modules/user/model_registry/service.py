@@ -13,6 +13,7 @@ from app.core.problem import not_found
 from app.core.tenant_conn import TenantConn
 from app.integrations import data_plane
 from app.modules.user.model_registry.constants import (
+    SYSTEM_ACTOR,
     AuditAction,
     DownloadFile,
     EntityType,
@@ -25,7 +26,7 @@ _INSERT = (
     "SELECT $1, $2, $3, $4, $5, (SELECT id FROM models WHERE project_id = $2 AND name = $4) "
     # a retried register answers the row the first one wrote (the no-op update makes RETURNING see it)
     "ON CONFLICT (project_id, mlflow_model_name, mlflow_version) DO UPDATE SET mlflow_version = EXCLUDED.mlflow_version "
-    "RETURNING id, mlflow_model_name, mlflow_version, created_at"
+    "RETURNING id, mlflow_model_name, mlflow_version, created_at, (xmax = 0) AS created"
 )
 _LIST = (
     "SELECT id, model_id, mlflow_model_name, mlflow_version, created_at FROM model_versions "
@@ -60,8 +61,13 @@ async def record_version(
     conn, tenant_id: str, project_id: uuid.UUID, training_run_id: uuid.UUID, registered: RegisteredVersion
 ) -> ModelVersion:
     await conn.execute(_ENSURE_MODEL, tenant_id, project_id, registered.mlflow_model_name)
-    row = await conn.fetchrow(_INSERT, tenant_id, project_id, training_run_id, registered.mlflow_model_name, registered.mlflow_version)
-    return ModelVersion.model_validate(dict(row))
+    row = dict(await conn.fetchrow(_INSERT, tenant_id, project_id, training_run_id, registered.mlflow_model_name, registered.mlflow_version))
+    created = row.pop("created")
+    version = ModelVersion.model_validate(row)
+    if created:
+        await audit.record(conn, tenant_id=tenant_id, project_id=project_id, actor=SYSTEM_ACTOR,
+                           action=AuditAction.CREATE, entity_type=EntityType.MODEL_VERSION, entity_id=version.id)
+    return version
 
 
 async def list_versions(ctx: AuthzContext, project_id: uuid.UUID) -> list[ModelVersionItem]:

@@ -221,7 +221,10 @@ async def start_import(ctx: AuthzContext, project_id: uuid.UUID, dataset_id: uui
 
     async def save_job_id(job_id: str) -> uuid.UUID | None:
         async with TenantConn(ctx.tenant_id) as conn:
-            return await conn.fetchval(_SET_JOB, import_id, job_id, ImportStatus.QUEUED)
+            tracked_id = await conn.fetchval(_SET_JOB, import_id, job_id, ImportStatus.QUEUED)
+            if tracked_id is not None:
+                await audit.record_for(conn, ctx, project_id, AuditAction.IMPORT_STARTED, EntityType.DATASET_IMPORT, import_id)
+            return tracked_id
 
     unqueue, what = partial(_unqueue, ctx, row), f"import {imp}"
     # on failure: stop the submission (Ray may have accepted it: a retry must not run a second job on this prefix)
@@ -242,6 +245,7 @@ async def cancel_import(ctx: AuthzContext, project_id: uuid.UUID, dataset_id: uu
     async with TenantConn(ctx.tenant_id) as conn:
         row = await _load(conn, project_id, dataset_id, import_id)
         moved = await cas(conn, row, ImportStatus.CANCELLED)
+        await audit.record_for(conn, ctx, project_id, AuditAction.IMPORT_CANCELLED, EntityType.DATASET_IMPORT, import_id)
     await wind_down(row)
     return await _to_model(ctx, moved)
 

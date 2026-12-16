@@ -390,7 +390,12 @@ def test_start_queues_the_import_and_submits_the_job(env, caplog):
     assert started.status == S.QUEUED
     assert env.db.imports[imp.id]["ray_job_id"] == "ray-job" and env.gw.calls[-2:] == ["create_dataset_repo", "submit_ingest"]
     assert pipeline_events(caplog) == [("INFO", PipelineEvent.STARTED, None)]
+    assert env.db.audits == [
+        (AuditAction.IMPORT_CREATED, EntityType.DATASET_IMPORT, str(imp.id)),
+        (AuditAction.IMPORT_STARTED, EntityType.DATASET_IMPORT, str(imp.id)),
+    ]
     problem(svc.start_import(CTX, PROJECT, DS, imp.id), 409, ProblemCode.INVALID_STATE)
+    assert len(env.db.audits) == 2
 
 
 def test_start_refuses_a_stale_base(env):
@@ -407,6 +412,7 @@ def test_a_failed_job_submit_leaves_the_import_startable(env, caplog):
     problem(svc.start_import(CTX, PROJECT, DS, imp.id), 503, ProblemCode.START_FAILED)
     assert pipeline_events(caplog) == []  # nothing started
     assert env.db.imports[imp.id]["status"] == S.AWAITING_UPLOAD
+    assert env.db.audits == [(AuditAction.IMPORT_CREATED, EntityType.DATASET_IMPORT, str(imp.id))]
 
 
 def test_a_job_whose_id_cannot_be_saved_is_stopped_and_the_import_stays_startable(env):
@@ -414,6 +420,7 @@ def test_a_job_whose_id_cannot_be_saved_is_stopped_and_the_import_stays_startabl
     env.db.fail_set_job = True
     problem(svc.start_import(CTX, PROJECT, DS, imp.id), 503, ProblemCode.START_FAILED)
     assert env.gw.stopped == ["ray-job"] and env.db.imports[imp.id]["status"] == S.AWAITING_UPLOAD
+    assert env.db.audits == [(AuditAction.IMPORT_CREATED, EntityType.DATASET_IMPORT, str(imp.id))]
     env.db.fail_set_job = False
     assert run(svc.start_import(CTX, PROJECT, DS, imp.id)).status == S.QUEUED
 
@@ -444,11 +451,21 @@ def test_cancel_stops_the_job_and_purges_staging(env):
     row = env.db.seed(S.RUNNING, ray_job_id="j1")
     assert run(svc.cancel_import(CTX, PROJECT, DS, row["id"])).status == S.CANCELLED
     assert env.gw.stopped == ["j1"] and env.gw.calls == ["purge_staging"]
+    assert env.db.audits == [(AuditAction.IMPORT_CANCELLED, EntityType.DATASET_IMPORT, str(row["id"]))]
+
+
+def test_cancel_rolls_back_when_the_audit_write_fails(env):
+    row = env.db.seed(S.RUNNING, ray_job_id="j1")
+    env.db.fail_audit = True
+    with pytest.raises(RuntimeError):
+        run(svc.cancel_import(CTX, PROJECT, DS, row["id"]))
+    assert env.db.imports[row["id"]]["status"] == S.RUNNING and env.gw.stopped == [] and env.db.audits == []
 
 
 @pytest.mark.parametrize("status", [S.AWAITING_REVIEW, S.COMMITTING, S.SUCCEEDED, S.FAILED, S.DISCARDED])
 def test_cancel_is_only_for_work_in_progress(env, status):
     problem(svc.cancel_import(CTX, PROJECT, DS, env.db.seed(status)["id"]), 409, ProblemCode.INVALID_STATE)
+    assert env.db.audits == []
 
 
 def test_discard_purges_staging_and_audits(env):

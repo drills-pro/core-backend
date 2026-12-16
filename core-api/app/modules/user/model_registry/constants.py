@@ -4,6 +4,7 @@ from enum import StrEnum
 from app.integrations.data_plane import MODEL_KEY, MODEL_META_KEY
 
 NOTHING_TO_UPDATE_DETAIL = "nothing to update"
+SYSTEM_ACTOR = "system"
 
 
 class DownloadFile(StrEnum):
@@ -17,6 +18,7 @@ DOWNLOAD_MEDIA_TYPES = {DownloadFile.MODEL: "application/octet-stream", Download
 
 
 class AuditAction(StrEnum):
+    CREATE = "create"
     DOWNLOAD = "download"
 
 
