@@ -21,13 +21,15 @@ SQL = next(MIGRATIONS.glob("*_plan_limits.sql")).read_text()
 PREDICT_SQL = next(MIGRATIONS.glob("*_plan_limits_predict.sql")).read_text()
 INTERNAL_SQL = next(MIGRATIONS.glob("*_internal_plan_tier.sql")).read_text().split("-- migrate:down")[0]
 DEPLOYMENTS_SQL = next(MIGRATIONS.glob("*_deployments_quota_idempotency.sql")).read_text().split("-- migrate:down")[0]
+ENTITLEMENTS_SQL = next(MIGRATIONS.glob("*_plan_limits_entitlements.sql")).read_text().split("-- migrate:down")[0]
 
 
 def groups(**over) -> dict:
     """A plan's limits as the YAML has them today, grouped as the table groups them; `over` replaces whole groups."""
     values = {**settings.dataset_limits.model_dump(), "max_concurrent_training_runs": settings.ray.max_concurrent_training_runs,
               "max_body_bytes": settings.serving.max_body_bytes, "max_inflight_per_deployment": settings.serving.max_inflight_per_deployment,
-              "max_active_deployments": settings.serving.max_active_deployments_per_tenant}
+              "max_active_deployments": settings.serving.max_active_deployments_per_tenant,
+              "max_projects_per_tenant": 1, "max_seats_per_tenant": 1, "included_gpu_minutes_per_month": 100}
     return {name: {k: values[k] for k in model.model_fields}
             for name, model in ((n, f.annotation) for n, f in PlanLimitsBody.model_fields.items())} | over
 
@@ -40,6 +42,7 @@ def test_the_columns_and_the_tier_check_mirror_the_models_and_the_enum():
     columns = re.findall(r"^  (\w+) jsonb NOT NULL CHECK \(jsonb_typeof\(\1\) = 'object'\)", SQL, re.M)
     added = re.findall(r"ADD COLUMN (\w+) jsonb NOT NULL", PREDICT_SQL)
     added += re.findall(r"ADD COLUMN (\w+) jsonb NOT NULL", DEPLOYMENTS_SQL)
+    added += re.findall(r"ADD COLUMN (\w+) jsonb NOT NULL", ENTITLEMENTS_SQL)
     assert columns + added == list(PlanLimitsBody.model_fields)
     for table in ("tenants", "plan_limits"):
         assert_mirrors(table, "plan_tier", PlanTier)
@@ -65,6 +68,18 @@ def test_a_tenant_without_a_row_gets_the_yaml_limits():
     conn = FakeConn(row=None)
     assert asyncio.run(plan_limits.dataset_limits(conn, "t")) == settings.dataset_limits
     assert asyncio.run(plan_limits.max_training_runs(conn, "t")) == settings.ray.max_concurrent_training_runs
+    assert asyncio.run(plan_limits.max_projects(conn, "t")) == plan_limits.FALLBACK_MAX_PROJECTS
+    assert asyncio.run(plan_limits.max_seats(conn, "t")) == plan_limits.FALLBACK_MAX_SEATS
+    assert asyncio.run(plan_limits.included_gpu_minutes(conn, "t")) == plan_limits.FALLBACK_INCLUDED_GPU_MINUTES
+
+
+def test_the_entitlements_come_from_the_plan_row():
+    conn = FakeConn(rows={"FROM plan_limits": row(
+        projects={"max_projects_per_tenant": 7}, seats={"max_seats_per_tenant": 9},
+        gpu_minutes={"included_gpu_minutes_per_month": 123})})
+    assert asyncio.run(plan_limits.max_projects(conn, "t")) == 7
+    assert asyncio.run(plan_limits.max_seats(conn, "t")) == 9
+    assert asyncio.run(plan_limits.included_gpu_minutes(conn, "t")) == 123
 
 
 def test_a_plan_row_is_laid_over_the_yaml_limits_and_leaves_the_rest():
@@ -78,6 +93,21 @@ def test_a_plan_row_is_laid_over_the_yaml_limits_and_leaves_the_rest():
     assert limits.job_timeout_seconds == settings.dataset_limits.job_timeout_seconds
     assert limits.ray_job_memory_bytes == settings.dataset_limits.ray_job_memory_bytes
     assert asyncio.run(plan_limits.max_training_runs(conn, "t")) == 2
+
+
+def test_the_entitlements_are_seeded_per_tier():
+    seeded = {}
+    for block in ENTITLEMENTS_SQL.split("UPDATE plan_limits")[1:]:
+        projects = int(re.search(r'"max_projects_per_tenant": (\d+)', block).group(1))
+        seats = int(re.search(r'"max_seats_per_tenant": (\d+)', block).group(1))
+        gpu = int(re.search(r'"included_gpu_minutes_per_month": (\d+)', block).group(1))
+        single = re.search(r"WHERE plan_tier = '(\w+)'", block)
+        tiers = [single.group(1)] if single else re.findall(r"'(\w+)'", re.search(r"WHERE plan_tier IN \(([^)]*)\)", block).group(1))
+        for tier in tiers:
+            seeded[tier] = (projects, seats, gpu)
+    assert seeded["free"] == (1, 1, 100)
+    assert seeded["pro"] == (20, 25, 0)
+    assert seeded["enterprise"] == (200, 250, 0) and seeded["internal"] == (200, 250, 0)
 
 
 def test_the_plan_never_reaches_a_limit_it_does_not_own():
@@ -110,6 +140,13 @@ def test_a_zero_limit_or_a_stray_key_is_not_a_body():
         PlanLimitsBody(**groups(tables={"csv_max_rows": 0, "csv_max_columns": 1}))
     with pytest.raises(ValidationError):
         PlanLimitsBody(**groups(images={**groups()["images"], "surprise": 1}))
+    with pytest.raises(ValidationError):
+        PlanLimitsBody(**groups(projects={"max_projects_per_tenant": 0}))
+    with pytest.raises(ValidationError):
+        PlanLimitsBody(**groups(seats={"max_seats_per_tenant": 0}))
+    with pytest.raises(ValidationError):
+        PlanLimitsBody(**groups(gpu_minutes={"included_gpu_minutes_per_month": -1}))
+    assert PlanLimitsBody(**groups(gpu_minutes={"included_gpu_minutes_per_month": 0})).gpu_minutes.included_gpu_minutes_per_month == 0
 
 
 def test_the_deployment_quota_is_the_plans_and_falls_back_to_the_yaml():

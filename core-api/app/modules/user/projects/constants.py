@@ -37,7 +37,11 @@ class ProblemCode(StrEnum):
     NOT_PENDING_DELETE = "not_pending_delete"
     NOTHING_TO_UPDATE = "nothing_to_update"
     STATUS_NOT_SETTABLE = "status_not_settable"
+    TOO_MANY_PROJECTS = "too_many_projects"
+    IDEMPOTENCY_MISMATCH = "idempotency_mismatch"
 
 
 NOTHING_TO_UPDATE = "nothing to update"
 STATUS_NOT_SETTABLE = "status must be 'active' or 'archived'"
+TOO_MANY_PROJECTS_DETAIL = "this workspace has reached its plan's project limit; upgrade to create more projects"
+PROJECT_CREATE_LOCK_PREFIX = "project-create:"

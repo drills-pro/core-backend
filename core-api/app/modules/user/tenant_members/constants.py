@@ -6,6 +6,7 @@ INVITE_PATH = "/invite/{token}"  # the customer SPA's accept page (customer-fron
 EMAIL_MAX_LENGTH = 254  # RFC 5321 path limit
 EMAIL_PATTERN = r"^[^\s@]+@[^\s@]+\.[^\s@]+$"  # the SPA's check; the mailbox proves the rest
 OWNERSHIP_OFFER_TTL = timedelta(days=7)
+SEAT_LOCK_PREFIX = "seat:"
 
 
 class OfferStatus(StrEnum):
@@ -40,3 +41,7 @@ class ProblemCode(StrEnum):
     OFFER_PENDING = "ownership_offer_pending"
     OFFER_STALE = "ownership_offer_stale"
     MAIL_NOT_SENT = "mail_not_sent"
+    TOO_MANY_SEATS = "too_many_seats"
+
+
+TOO_MANY_SEATS_DETAIL = "this workspace has reached its plan's seat limit; upgrade to invite more members"

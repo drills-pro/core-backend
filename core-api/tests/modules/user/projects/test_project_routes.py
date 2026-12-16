@@ -16,7 +16,8 @@ def call(monkeypatch, dev_headers):
     client = make_client(routes.router)
 
     def go(row, method, path, on_project=True, **kw):
-        conn = FakeConn(row, row=PROJECT_ROW, val=[PROJECT], result="INSERT 1")
+        conn = FakeConn(row, row=PROJECT_ROW, val=[PROJECT], result="INSERT 1",
+                        vals={"pg_advisory_xact_lock": None, "SELECT count(*) FROM projects": 0})
         patch_tenant_conn(monkeypatch, conn, service)
         return client.request(method, f"/v1/projects{f'/{PROJECT}' if on_project else ''}{path}", **kw)
 

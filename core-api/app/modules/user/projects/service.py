@@ -2,9 +2,10 @@
 import uuid
 from http import HTTPStatus
 
-from app.core import audit, task_types
+from app.core import audit, plan_limits, task_types
 from app.core.authz import AuthzContext, DefaultAccess, Role, TenantRole, Visibility
 from app.core.enums import DeploymentStatus, TaskType
+from app.core.idempotency import LOCK_TENANT_SQL, Cap, check_cap, replay
 from app.core.metrics import usage as usage_metrics
 from app.core.pagination import Page, PageParams, SortDir, build_page, keyset_clause, order_by
 from app.core.problem import Problem, not_found
@@ -15,7 +16,9 @@ from app.modules.user.projects import readers
 from app.modules.user.projects.writers import create_project as insert_project
 from app.modules.user.projects.constants import (
     NOTHING_TO_UPDATE,
+    PROJECT_CREATE_LOCK_PREFIX,
     STATUS_NOT_SETTABLE,
+    TOO_MANY_PROJECTS_DETAIL,
     AuditAction,
     EntityType,
     ProblemCode,
@@ -37,6 +40,9 @@ from app.modules.user.projects.schemas import (
 )
 
 _SUMMARY = "id, name, status, team_id, task_type, created_at"
+_ACTIVE_COUNT = "SELECT count(*) FROM projects WHERE tenant_id = $1 AND status <> $2"
+_PROJECT_CAP = Cap(PROJECT_CREATE_LOCK_PREFIX, _ACTIVE_COUNT, plan_limits.max_projects, ProblemCode.TOO_MANY_PROJECTS, TOO_MANY_PROJECTS_DETAIL)
+_BY_KEY = "SELECT id, name, status, team_id, task_type, created_at FROM projects WHERE tenant_id = $1 AND idempotency_key = $2"
 # The project card's counts; $3 is DeploymentStatus.DELETED. Each table indexes project_id, and RLS scopes the subqueries.
 _COUNTS = (
     "(SELECT count(*) FROM datasets d WHERE d.project_id = projects.id) AS datasets, "
@@ -81,9 +87,29 @@ async def list_trashed_projects(ctx: AuthzContext, page: PageParams) -> Page[Tra
     return build_page(rows, page.page_size, TrashedProject)
 
 
-async def create_project(ctx: AuthzContext, name: str, task_type: TaskType, team_id: uuid.UUID | None) -> ProjectSummary:
+def _replay(row, name: str, task_type: TaskType) -> ProjectSummary:
+    """The project an earlier create with this key made, or 409 when the key was reused for a different request."""
+    same = replay(
+        row,
+        lambda r: r["name"] == name and str(r["task_type"]) == str(task_type),
+        ProblemCode.IDEMPOTENCY_MISMATCH,
+    )
+    return ProjectSummary.model_validate(dict(same))
+
+
+async def create_project(
+    ctx: AuthzContext, name: str, task_type: TaskType, team_id: uuid.UUID | None, idempotency_key: str | None = None
+) -> ProjectSummary:
     async with TenantConn(ctx.tenant_id) as conn:
         await task_types.require_supported(conn, task_type)
+        # The tenant lock serialises concurrent creates, so the plan count cannot be taken twice; a retry with the
+        # same key is answered before the cap check, so replaying at the limit does not fail as too many projects.
+        await conn.fetchval(LOCK_TENANT_SQL, f"{PROJECT_CREATE_LOCK_PREFIX}{ctx.tenant_id}")
+        if idempotency_key is not None:
+            existing = await conn.fetchrow(_BY_KEY, ctx.tenant_id, idempotency_key)
+            if existing is not None:
+                return _replay(existing, name, task_type)
+        await check_cap(conn, _PROJECT_CAP, ctx.tenant_id, ProjectStatus.PENDING_DELETE)
         if team_id is None:
             # A project with no team_id given lands in the tenant's oldest (Default) team rather than
             # requiring every caller to look it up. Orgs are seeded with one, but it can be deleted:
@@ -91,7 +117,13 @@ async def create_project(ctx: AuthzContext, name: str, task_type: TaskType, team
             team_id = await get_default_team_id(conn)
             if team_id is None:
                 team_id = (await create_team(conn, ctx.tenant_id, DEFAULT_TEAM_NAME)).id
-        created = await insert_project(conn, ctx.tenant_id, name, team_id, task_type, ctx.actor)
+        if idempotency_key is None:
+            created = await insert_project(conn, ctx.tenant_id, name, team_id, task_type, ctx.actor)
+        else:
+            created = await insert_project(conn, ctx.tenant_id, name, team_id, task_type, ctx.actor, idempotency_key=idempotency_key)
+            if created is None:  # the key won a race after the replay check; return the winner
+                existing = await conn.fetchrow(_BY_KEY, ctx.tenant_id, idempotency_key)
+                return _replay(existing, name, task_type)
         # The creator administers what they create (planning/04: auto-bound project_admin).
         await conn.execute(
             "INSERT INTO project_members (tenant_id, project_id, user_sub, role) VALUES ($1, $2, $3, $4)",

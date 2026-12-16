@@ -43,7 +43,8 @@ def test_create_project_recreates_the_default_team_when_the_tenant_has_none(monk
     monkeypatch.setattr(service, "create_team", create_team)
     row = {"id": PROJECT, "name": "x", "status": "active", "team_id": team_id, "task_type": TaskType.TABULAR_REGRESSION, "created_at": DELETED_AT}
     monkeypatch.setattr(service, "insert_project", _insert(row))
-    out = _run(monkeypatch, FakeConn(val=None), service.create_project, CTX, "x", TaskType.TABULAR_REGRESSION, None)
+    conn = FakeConn(val=None, vals={"pg_advisory_xact_lock": None, "SELECT count(*) FROM projects": 0})
+    out = _run(monkeypatch, conn, service.create_project, CTX, "x", TaskType.TABULAR_REGRESSION, None)
     assert made == [DEFAULT_TEAM_NAME] and out.team_id == team_id
 
 

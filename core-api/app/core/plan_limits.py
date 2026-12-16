@@ -14,7 +14,11 @@ from app.core.settings import DatasetLimits, settings
 LIMIT_ABOVE_CEILING = "limit_above_ceiling"
 
 
-NOT_DATASET_GROUPS = ("predict", "deployments")  # groups whose keys are not DatasetLimits fields
+NOT_DATASET_GROUPS = ("predict", "deployments", "projects", "seats", "gpu_minutes")  # groups whose keys are not DatasetLimits fields
+
+FALLBACK_MAX_PROJECTS = 1
+FALLBACK_MAX_SEATS = 1
+FALLBACK_INCLUDED_GPU_MINUTES = 0
 
 
 class _Group(BaseModel):
@@ -55,6 +59,18 @@ class Deployments(_Group):
     max_active_deployments: int = Field(gt=0)
 
 
+class Projects(_Group):
+    max_projects_per_tenant: int = Field(gt=0)
+
+
+class Seats(_Group):
+    max_seats_per_tenant: int = Field(gt=0)
+
+
+class GpuMinutes(_Group):
+    included_gpu_minutes_per_month: int = Field(ge=0)
+
+
 class PlanLimitsBody(_Group):
     """What an admin writes for one tier; each field is a jsonb column of plan_limits, its keys named like DatasetLimits's."""
 
@@ -65,6 +81,9 @@ class PlanLimitsBody(_Group):
     huggingface: HuggingFace
     predict: Predict
     deployments: Deployments
+    projects: Projects
+    seats: Seats
+    gpu_minutes: GpuMinutes
 
     def dataset_overrides(self) -> dict[str, int]:
         """The values that replace DatasetLimits fields (training concurrency is not one of them)."""
@@ -117,6 +136,21 @@ async def predict_limits(conn, tenant_id: str) -> Predict:
 async def max_active_deployments(conn, tenant_id: str) -> int:
     plan = await for_tenant(conn, tenant_id)
     return settings.serving.max_active_deployments_per_tenant if plan is None else plan.deployments.max_active_deployments
+
+
+async def max_projects(conn, tenant_id: str) -> int:
+    plan = await for_tenant(conn, tenant_id)
+    return FALLBACK_MAX_PROJECTS if plan is None else plan.projects.max_projects_per_tenant
+
+
+async def max_seats(conn, tenant_id: str) -> int:
+    plan = await for_tenant(conn, tenant_id)
+    return FALLBACK_MAX_SEATS if plan is None else plan.seats.max_seats_per_tenant
+
+
+async def included_gpu_minutes(conn, tenant_id: str) -> int:
+    plan = await for_tenant(conn, tenant_id)
+    return FALLBACK_INCLUDED_GPU_MINUTES if plan is None else plan.gpu_minutes.included_gpu_minutes_per_month
 
 
 async def list_all(conn) -> list[PlanLimits]:

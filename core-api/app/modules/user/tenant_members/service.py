@@ -6,10 +6,12 @@ from http import HTTPStatus
 
 import asyncpg
 
-from app.core import audit
+from app.core import audit, plan_limits
 from app.core.auth import ZITADEL_ISSUER
 from app.core.authz import Action, AuthzContext, InviteRole, TenantRole
 from app.core.db import get_pool
+from app.core.enums import PlanTier
+from app.core.idempotency import LOCK_TENANT_SQL
 from app.core.problem import Problem, not_found
 from app.core.settings import settings
 from app.core.tenant_conn import TenantConn
@@ -20,6 +22,8 @@ from app.modules.user.tenant_members.invitation_mail import InvitationMail
 from app.modules.user.tenant_members.constants import (
     INVITATION_TTL,
     OWNERSHIP_OFFER_TTL,
+    SEAT_LOCK_PREFIX,
+    TOO_MANY_SEATS_DETAIL,
     AuditAction,
     EntityType,
     ProblemCode,
@@ -39,6 +43,10 @@ from app.modules.user.tenant_members.schemas import (
 _INVITE_CONTEXT = (
     "SELECT t.name AS tenant_name, p.display_name AS inviter_name, p.email AS inviter_email FROM tenants t "
     "LEFT JOIN principals p ON p.sub = $2 AND p.issuer = $3 WHERE t.id = $1"
+)
+_SEAT_COUNT = (
+    "SELECT (SELECT count(*) FROM tenant_members WHERE tenant_id = $1) + "
+    "(SELECT count(*) FROM tenant_invitations WHERE tenant_id = $1 AND accepted_at IS NULL AND expires_at > now())"
 )
 
 
@@ -138,6 +146,14 @@ async def invite(ctx: AuthzContext, body: InvitationBody) -> InvitationCreated:
     token = secrets.token_urlsafe(32)
     mail_on = settings.mail.enabled
     async with TenantConn(ctx.tenant_id) as conn:
+        await conn.fetchval(LOCK_TENANT_SQL, f"{SEAT_LOCK_PREFIX}{ctx.tenant_id}")
+        plan = await plan_limits.for_tenant(conn, ctx.tenant_id)
+        if plan is not None and plan.plan_tier is PlanTier.FREE:
+            raise Problem(HTTPStatus.TOO_MANY_REQUESTS, ProblemCode.TOO_MANY_SEATS, TOO_MANY_SEATS_DETAIL)
+        limit = plan.seats.max_seats_per_tenant if plan is not None else plan_limits.FALLBACK_MAX_SEATS
+        seats = await conn.fetchval(_SEAT_COUNT, ctx.tenant_id)
+        if seats >= limit:
+            raise Problem(HTTPStatus.TOO_MANY_REQUESTS, ProblemCode.TOO_MANY_SEATS, TOO_MANY_SEATS_DETAIL)
         row = await conn.fetchrow(
             "INSERT INTO tenant_invitations (tenant_id, email, role, token_hash, invited_by, expires_at) "
             "VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, email, role, expires_at",

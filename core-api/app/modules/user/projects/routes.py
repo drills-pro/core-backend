@@ -1,10 +1,11 @@
 """Projects HTTP surface: parse, authorize, call the service, shape the response."""
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 
 from app.core.authz import Action, AuthzContext, DefaultAccess, Visibility, require
 from app.core.enums import TaskType
+from app.core.idempotency import IDEMPOTENCY_HEADER, IDEMPOTENCY_KEY_MAX_LENGTH
 from app.core.pagination import Page, PageParams
 from app.modules.user.projects import service
 from app.modules.user.projects.constants import ProjectStatus
@@ -44,9 +45,10 @@ async def create_project(
     name: str,
     task_type: TaskType,
     team_id: uuid.UUID | None = None,
+    idempotency_key: str | None = Header(default=None, alias=IDEMPOTENCY_HEADER, min_length=1, max_length=IDEMPOTENCY_KEY_MAX_LENGTH),
     ctx: AuthzContext = Depends(require(Action.PROJECT_CREATE)),
 ):
-    return await service.create_project(ctx, name, task_type, team_id)
+    return await service.create_project(ctx, name, task_type, team_id, idempotency_key)
 
 
 @router.get("/{project_id}", response_model=ProjectDetail)

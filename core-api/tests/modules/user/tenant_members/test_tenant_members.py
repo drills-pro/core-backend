@@ -17,7 +17,7 @@ M = f"/v1/tenants/{TENANT}/members"
 
 def client(monkeypatch, dev_headers, role, current=MEMBER, owners=("u1",), row=None):
     """`role` is the caller's tenant role, `current` the target's role, `owners` the tenant's owners."""
-    conn = FakeConn(access(role), vals={"SELECT role FROM tenant_members": current}, rowset=[{"user_sub": s} for s in owners], row=row)
+    conn = FakeConn(access(role), vals={"SELECT role FROM tenant_members": current, "pg_advisory_xact_lock": None, "FROM tenant_invitations WHERE tenant_id": 0}, rowset=[{"user_sub": s} for s in owners], row=row)
     patch_tenant_conn(monkeypatch, conn, service)
     return make_client(routes.router), conn
 
@@ -102,7 +102,8 @@ def mail_on(monkeypatch):
 
 
 def mail_client(monkeypatch):
-    conn = FakeConn(access(ADMIN), row=INVITE_ROW, rows={"FROM tenants t": ABOUT})
+    conn = FakeConn(access(ADMIN), row=INVITE_ROW, rows={"FROM tenants t": ABOUT},
+                    vals={"pg_advisory_xact_lock": None, "FROM tenant_invitations WHERE tenant_id": 0})
     patch_tenant_conn(monkeypatch, conn, service)
     return make_client(routes.router), conn
 
@@ -219,3 +220,31 @@ def test_an_expired_offer_stays_readable_as_expired_so_it_can_be_resent(monkeypa
     assert c.get(OFFER_URL).json()["status"] == "expired"
     c, _ = client(monkeypatch, dev_headers, OWNER, row={**OFFER, "expires_at": datetime.now(timezone.utc) + timedelta(days=1)})
     assert c.get(OFFER_URL).json()["status"] == "pending"
+
+
+def invite_conn(monkeypatch, dev_headers, *, tier, seats, current_seats, row=None):
+    from tests.core.test_plan_limits import row as plan_row
+
+    plan = plan_row(plan_tier=tier, seats={"max_seats_per_tenant": seats}, projects={"max_projects_per_tenant": 1},
+                    gpu_minutes={"included_gpu_minutes_per_month": 100})
+    conn = FakeConn(access(ADMIN), row=row or INVITE_ROW, rows={"FROM plan_limits": plan},
+                    vals={"pg_advisory_xact_lock": None, "FROM tenant_invitations WHERE tenant_id": current_seats})
+    patch_tenant_conn(monkeypatch, conn, service)
+    return make_client(routes.router), conn
+
+
+def test_a_free_workspace_cannot_invite_anyone(monkeypatch, dev_headers):
+    c, conn_ = invite_conn(monkeypatch, dev_headers, tier="free", seats=1, current_seats=0)
+    r = c.post(f"/v1/tenants/{TENANT}/invitations", json={"email": "new@b.co", "role": "member"})
+    assert (r.status_code, r.json()["code"]) == (429, ProblemCode.TOO_MANY_SEATS)
+    assert not any("INSERT INTO tenant_invitations" in s for s, _ in conn_.calls)
+
+
+def test_a_pro_workspace_can_reach_its_seat_limit(monkeypatch, dev_headers):
+    c, conn_ = invite_conn(monkeypatch, dev_headers, tier="pro", seats=25, current_seats=24)
+    assert c.post(f"/v1/tenants/{TENANT}/invitations", json={"email": "new@b.co", "role": "member"}).status_code == 201
+    assert any("pg_advisory_xact_lock" in sql for sql, _ in conn_.calls)
+    c, conn_ = invite_conn(monkeypatch, dev_headers, tier="pro", seats=25, current_seats=25)
+    r = c.post(f"/v1/tenants/{TENANT}/invitations", json={"email": "new@b.co", "role": "member"})
+    assert (r.status_code, r.json()["code"]) == (429, ProblemCode.TOO_MANY_SEATS)
+    assert not any("INSERT INTO tenant_invitations" in s for s, _ in conn_.calls)

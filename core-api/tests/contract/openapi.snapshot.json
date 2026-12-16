@@ -1771,6 +1771,21 @@
         "title": "FailureCode",
         "type": "string"
       },
+      "GpuMinutes": {
+        "additionalProperties": false,
+        "properties": {
+          "included_gpu_minutes_per_month": {
+            "minimum": 0.0,
+            "title": "Included Gpu Minutes Per Month",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "included_gpu_minutes_per_month"
+        ],
+        "title": "GpuMinutes",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3752,6 +3767,9 @@
           "deployments": {
             "$ref": "#/components/schemas/Deployments"
           },
+          "gpu_minutes": {
+            "$ref": "#/components/schemas/GpuMinutes"
+          },
           "huggingface": {
             "$ref": "#/components/schemas/HuggingFace"
           },
@@ -3763,6 +3781,12 @@
           },
           "predict": {
             "$ref": "#/components/schemas/Predict"
+          },
+          "projects": {
+            "$ref": "#/components/schemas/Projects"
+          },
+          "seats": {
+            "$ref": "#/components/schemas/Seats"
           },
           "tables": {
             "$ref": "#/components/schemas/Tables"
@@ -3785,6 +3809,9 @@
           "huggingface",
           "predict",
           "deployments",
+          "projects",
+          "seats",
+          "gpu_minutes",
           "plan_tier",
           "updated_by",
           "updated_at"
@@ -3805,6 +3832,9 @@
           "deployments": {
             "$ref": "#/components/schemas/Deployments"
           },
+          "gpu_minutes": {
+            "$ref": "#/components/schemas/GpuMinutes"
+          },
           "huggingface": {
             "$ref": "#/components/schemas/HuggingFace"
           },
@@ -3813,6 +3843,12 @@
           },
           "predict": {
             "$ref": "#/components/schemas/Predict"
+          },
+          "projects": {
+            "$ref": "#/components/schemas/Projects"
+          },
+          "seats": {
+            "$ref": "#/components/schemas/Seats"
           },
           "tables": {
             "$ref": "#/components/schemas/Tables"
@@ -3825,7 +3861,10 @@
           "tables",
           "huggingface",
           "predict",
-          "deployments"
+          "deployments",
+          "projects",
+          "seats",
+          "gpu_minutes"
         ],
         "title": "PlanLimitsBody",
         "type": "object"
@@ -4668,6 +4707,21 @@
         "title": "ProjectUpdated",
         "type": "object"
       },
+      "Projects": {
+        "additionalProperties": false,
+        "properties": {
+          "max_projects_per_tenant": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max Projects Per Tenant",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_projects_per_tenant"
+        ],
+        "title": "Projects",
+        "type": "object"
+      },
       "Resample": {
         "description": "PIL resampling filter of the resize to a square `image_size` (the trainer mirrors this enum, contract-tested).",
         "enum": [
@@ -4818,6 +4872,21 @@
         ],
         "title": "Scope",
         "type": "string"
+      },
+      "Seats": {
+        "additionalProperties": false,
+        "properties": {
+          "max_seats_per_tenant": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max Seats Per Tenant",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_seats_per_tenant"
+        ],
+        "title": "Seats",
+        "type": "object"
       },
       "ServingParams": {
         "additionalProperties": false,
@@ -12419,6 +12488,24 @@
                 }
               ],
               "title": "Team Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           },
           {
