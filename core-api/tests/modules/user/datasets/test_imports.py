@@ -108,6 +108,8 @@ class _Conn:
         db = self.db
         if "project_access" in sql:
             return db.access
+        if "FROM legal_documents" in sql:
+            return None
         if "FROM task_types" in sql:
             return seeded(a[0])
         if "FROM plan_limits" in sql:

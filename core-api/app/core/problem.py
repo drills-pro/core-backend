@@ -33,6 +33,7 @@ class ProblemCode(StrEnum):
     AUTH_NOT_CONFIGURED = "auth_not_configured"
     NO_TENANT = "no_tenant"
     TENANT_REQUIRED = "tenant_required"  # the caller belongs to several tenants and named none
+    CONSENT_REQUIRED = "consent_required"  # a current legal document has not been accepted after its grace period
     VALIDATION_ERROR = "validation_error"  # FastAPI rejected the shape of the request
 
 

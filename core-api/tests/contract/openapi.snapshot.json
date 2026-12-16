@@ -939,6 +939,43 @@
         "title": "Concurrency",
         "type": "object"
       },
+      "ConsentAccept": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LegalDocumentKind"
+          },
+          "version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "version"
+        ],
+        "title": "ConsentAccept",
+        "type": "object"
+      },
+      "ConsentsAccept": {
+        "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentAccept"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Documents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "documents"
+        ],
+        "title": "ConsentsAccept",
+        "type": "object"
+      },
       "CreatedApiKey": {
         "properties": {
           "created_at": {
@@ -2427,6 +2464,59 @@
         "title": "JobPackageName",
         "type": "string"
       },
+      "LegalDocument": {
+        "properties": {
+          "effective_at": {
+            "format": "date-time",
+            "title": "Effective At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LegalDocumentKind"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "version",
+          "effective_at",
+          "url"
+        ],
+        "title": "LegalDocument",
+        "type": "object"
+      },
+      "LegalDocumentKind": {
+        "enum": [
+          "terms",
+          "privacy"
+        ],
+        "title": "LegalDocumentKind",
+        "type": "string"
+      },
       "LineageModel": {
         "properties": {
           "id": {
@@ -3626,6 +3716,28 @@
           "items"
         ],
         "title": "Page[UsageEvent]",
+        "type": "object"
+      },
+      "PendingConsent": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LegalDocumentKind"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "version",
+          "url"
+        ],
+        "title": "PendingConsent",
         "type": "object"
       },
       "PlanLimits": {
@@ -5426,6 +5538,15 @@
       },
       "TenantCreate": {
         "properties": {
+          "consents": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentAccept"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Consents",
+            "type": "array"
+          },
           "name": {
             "maxLength": 100,
             "minLength": 1,
@@ -5448,7 +5569,8 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "consents"
         ],
         "title": "TenantCreate",
         "type": "object"
@@ -5907,6 +6029,14 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "pending_consents": {
+            "description": "Current legal documents this member has not accepted",
+            "items": {
+              "$ref": "#/components/schemas/PendingConsent"
+            },
+            "title": "Pending Consents",
+            "type": "array"
           },
           "projects": {
             "description": "Every project the caller can see, with what they may do there",
@@ -11381,6 +11511,90 @@
         ]
       }
     },
+    "/v1/consents": {
+      "post": {
+        "operationId": "accept_consents_v1_consents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-user-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentsAccept"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Consents",
+        "tags": [
+          "legal"
+        ]
+      }
+    },
     "/v1/invitations/{token}:accept": {
       "post": {
         "operationId": "accept_invitation_v1_invitations__token__accept_post",
@@ -11436,6 +11650,32 @@
         "summary": "Accept Invitation",
         "tags": [
           "tenant-members"
+        ]
+      }
+    },
+    "/v1/legal/documents": {
+      "get": {
+        "description": "Current terms and privacy versions with links to the SPA's own copy.",
+        "operationId": "legal_documents_v1_legal_documents_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LegalDocument"
+                  },
+                  "title": "Response Legal Documents V1 Legal Documents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Legal Documents",
+        "tags": [
+          "legal"
         ]
       }
     },

@@ -12,11 +12,13 @@ from app.core.authz import Action, TenantRole, allowed_actions
 from app.core.authz.policy import TENANT_ACTIONS
 from app.modules.user.auth import routes, service
 from app.modules.user.auth.constants import TENANT_SLUG_CONSTRAINT
+from app.modules.user.legal import ConsentAccept
 from app.modules.user.tenant_members import routes as member_routes
 from app.modules.user.tenant_members import service as member_service
 from tests.support import FakeConn, TenantCtx
 
 _TEAM_ROW = {"INSERT INTO teams": {"id": uuid.uuid4(), "name": "Default", "created_at": datetime.now(timezone.utc)}}
+_CONSENTS = [ConsentAccept(kind="terms", version="2026-12-16"), ConsentAccept(kind="privacy", version="2026-12-16")]
 
 
 def test_capabilities_follow_the_role_map():
@@ -50,7 +52,15 @@ def _patch(monkeypatch, conn):
     async def no_projects(*a):
         return {}
 
+    async def no_pending(*a):
+        return {}
+
+    async def record(*a, **k):
+        return 2
+
     monkeypatch.setattr(service, "project_access", no_projects)
+    monkeypatch.setattr(service, "pending_consents", no_pending)
+    monkeypatch.setattr(service.legal, "record_consents", record)
 
 
 def test_project_capabilities_name_what_the_role_may_do_there():
@@ -88,7 +98,7 @@ def _create(claims, key="k1"):
     class Req:
         headers, client = {}, None
 
-    return routes.create_tenant(routes.TenantCreate(name="Acme"), Req(), claims, key)
+    return routes.create_tenant(routes.TenantCreate(name="Acme", consents=_CONSENTS), Req(), claims, key)
 
 
 def test_replay_with_the_same_key_returns_the_first_tenant_and_creates_nothing(monkeypatch):
@@ -113,7 +123,7 @@ def _create_with(slug, conn, monkeypatch):
 
     _patch(monkeypatch, conn)
     claims = Claims({"sub": "u", "email": "a@b.co", "email_verified": True})
-    return asyncio.run(routes.create_tenant(routes.TenantCreate(name="Acme Inc.", slug=slug), Req(), claims, "k1"))
+    return asyncio.run(routes.create_tenant(routes.TenantCreate(name="Acme Inc.", slug=slug, consents=_CONSENTS), Req(), claims, "k1"))
 
 
 def _inserted_slug(conn):
@@ -154,7 +164,7 @@ def test_slug_availability_is_one_lookup_and_writes_nothing(monkeypatch):
 @pytest.mark.parametrize("slug", ["ab", "x" * 41, "-a-b", "a--b", "has space", "admin", "Upper"])
 def test_bad_slugs_are_rejected(slug):
     with pytest.raises(ValueError):
-        routes.TenantCreate(name="Acme", slug=slug)
+        routes.TenantCreate(name="Acme", slug=slug, consents=_CONSENTS)
 
 
 def test_a_taken_slug_is_a_409_not_a_retry_hint(monkeypatch):

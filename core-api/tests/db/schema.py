@@ -18,6 +18,7 @@ SEEDS = (
      f"INSERT INTO project_members (tenant_id, project_id, user_sub, role) "
      f"SELECT tenant_id, id, 'u1', '{Role.VIEWER}' FROM projects WHERE tenant_id = $1"),
     ("audit_log", "INSERT INTO audit_log (tenant_id, actor, action, entity_type, entity_id) VALUES ($1, 'u1', 'seeded', 'tenant', 'x')"),
+    ("consents", "INSERT INTO consents (tenant_id, user_sub, kind, version, source) VALUES ($1, 'u1', 'terms', '2026-12-16', 'reconsent')"),
     ("events",
      "INSERT INTO events (tenant_id, project_id, kind, entity_id, status) "
      "SELECT tenant_id, id, 'training.succeeded', gen_random_uuid(), 'succeeded' FROM projects WHERE tenant_id = $1"),

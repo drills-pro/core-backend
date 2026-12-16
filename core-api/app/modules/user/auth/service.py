@@ -27,6 +27,8 @@ from app.modules.user.auth.constants import (
     ProblemCode,
 )
 from app.modules.user.auth.schemas import EmailVerificationStatus, TenantCreate, TenantCreated
+from app.modules.user import legal
+from app.modules.user.legal import PendingConsent
 from app.modules.user.teams import DEFAULT_TEAM_NAME, create_team
 from app.modules.user.tenant_members import add_member, upsert_principal
 from app.modules.user.tenants import get_ref, insert_tenant, slug_taken
@@ -46,6 +48,10 @@ async def sign_in(claims: Claims) -> list[asyncpg.Record]:
     async with (await get_pool()).acquire() as conn:
         await upsert_principal(conn, claims)
         return await conn.fetch(_MY_TENANTS, claims.subject)
+
+
+async def pending_consents(user_sub: str, tenant_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[PendingConsent]]:
+    return await legal.pending_for(user_sub, tenant_ids)
 
 
 async def project_access(user_sub: str, tenant_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[asyncpg.Record]]:
@@ -101,6 +107,9 @@ async def create_tenant(claims: Claims, body: TenantCreate, idempotency_key: str
             await conn.execute(_CLAIM_KEY, claims.subject, idempotency_key, tenant_id)
             created_slug = await insert_tenant(conn, tenant_id, body.name, await _slug_for(conn, body.name, body.slug))
             await add_member(conn, tenant_id, claims.subject, TenantRole.OWNER)
+            await legal.record_consents(
+                conn, tenant_id, claims.subject, body.consents, legal.ConsentSource.TENANT_CREATION, require_all=True,
+            )
             await create_team(conn, tenant_id, DEFAULT_TEAM_NAME)
     except asyncpg.UniqueViolationError as error:
         if error.constraint_name == TENANT_SLUG_CONSTRAINT:

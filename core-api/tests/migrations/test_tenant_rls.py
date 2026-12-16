@@ -19,7 +19,7 @@ ISOLATION = re.compile(rf"{TENANT_COLUMN}\s*=\s*current_setting\(\s*'{re.escape(
 # is the operator list the /v1/admin gate reads; the rest is platform data that only the /v1/admin routes write.
 UNSCOPED = frozenset({
     "tenants", "principals", "tenant_create_keys", "rate_limits", "platform_admins", "job_packages", "plan_limits", "task_presets", "task_types", "model_catalog",
-    "job_package_audit", "task_bundle_settings", "admin_audit",
+    "job_package_audit", "task_bundle_settings", "admin_audit", "legal_documents",
 })
 
 _TOKEN = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\$(\w*)\$.*?\$\1\$|;|[^;'$/-]+|.", re.S)

@@ -5,6 +5,7 @@ from app.core.authz import ROLE_ACTIONS, Action, DefaultAccess, InviteRole, Role
 from app.core.enums import TaskType
 from app.modules.user.datasets.constants import ImportSource, ImportStatus
 from app.modules.user.deployments.status import DeploymentStatus
+from app.modules.user.legal.constants import ConsentSource, LegalDocumentKind
 from app.modules.user.training.constants import TrainingStatus
 from app.modules.user.usage.constants import UsageResource
 from tests.support.check_mirror import assert_mirrors
@@ -89,6 +90,8 @@ def test_tenant_level_actions_are_not_granted_by_project_roles():
         (TrainingStatus, "training_runs", "status"),
         (UsageResource, "usage_events", "resource_type"),
         (TenantRole, "tenant_members", "role"),
+        (LegalDocumentKind, "legal_documents", "kind"),
+        (ConsentSource, "consents", "source"),
     ],
 )
 def test_enum_matches_its_check_constraint(enum, table, column):

@@ -125,7 +125,7 @@ def require_caller(scope: Scope, action: Action):
             project_id = uuid.UUID(x_project_id or "")
         except ValueError:
             raise not_found() from None
-        await authorize(action, tenant_id, actor, project_id)
+        await authorize(action, tenant_id, actor, project_id, require_consent=True)
         return KeyContext(None, tenant_id, project_id, frozenset({scope}), frozenset(), None, CallSource.CONSOLE)
 
     dependency.authz_scope = scope  # read by tests/core/authz/test_matrix.py

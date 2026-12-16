@@ -42,6 +42,25 @@ ImplicitAccess = StrEnum("ImplicitAccess", {a.name: f"implicit_access.{a.value}"
 
 
 READ_ACTIONS = frozenset(a for a in Action if a.value.endswith(".read"))
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+CONSENT_GRACE_DAYS = 7
+_PENDING_CONSENT = """
+WITH current AS (
+  SELECT DISTINCT ON (kind) kind, version, effective_at
+  FROM legal_documents
+  WHERE effective_at <= now()
+  ORDER BY kind, effective_at DESC, version DESC
+)
+SELECT current.kind, current.version
+FROM current
+WHERE current.effective_at <= now() - make_interval(days => $3)
+  AND NOT EXISTS (
+    SELECT 1 FROM consents c
+    WHERE c.tenant_id = $2::uuid AND c.user_sub = $1
+      AND c.kind = current.kind AND c.version = current.version
+  )
+LIMIT 1
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +91,19 @@ def _parse_uuid(value: str) -> uuid.UUID:
         raise not_found() from None
 
 
+async def _require_consents(conn, tenant_id: str, actor: str) -> None:
+    row = await conn.fetchrow(_PENDING_CONSENT, actor, tenant_id, CONSENT_GRACE_DAYS)
+    data = dict(row) if row is not None else {}
+    if data.get("kind"):
+        raise Problem(
+            HTTPStatus.PRECONDITION_REQUIRED, ProblemCode.CONSENT_REQUIRED,
+            "accept the current legal documents", kind=data["kind"], version=data["version"],
+        )
+
+
 async def authorize(
     action: Action, tenant_id: str, actor: str, project_id: uuid.UUID | None, *, allow_pending_delete: bool = False,
+    require_consent: bool = False,
 ) -> AuthzContext:
     """Decide `action` for `actor` in `tenant_id` (on `project_id` for a project action) and return the AuthzContext, or raise: the
     whole of `require`, for a caller that finds the project somewhere other than the path (POST /v1/predict reads X-Project-Id)."""
@@ -84,6 +114,8 @@ async def authorize(
             if await conn.fetchval(_PROJECT_EXISTS, project_id) is None:
                 raise not_found()
         ctx, implicit = _decide(action, row, tenant_id, actor, project_id, allow_pending_delete)
+        if require_consent:
+            await _require_consents(conn, tenant_id, actor)
         if implicit:  # the grant came from the tenant role alone: audited on the connection that decided it
             await audit.record(
                 conn, tenant_id=tenant_id, project_id=project_id, actor=actor,
@@ -141,7 +173,10 @@ def require(action: Action, *, allow_pending_delete: bool = False):
         actor: str = Depends(get_actor),
     ) -> AuthzContext:
         project_id = _parse_uuid(request.path_params["project_id"]) if project_scoped else None
-        return await authorize(action, tenant_id, actor, project_id, allow_pending_delete=allow_pending_delete)
+        return await authorize(
+            action, tenant_id, actor, project_id, allow_pending_delete=allow_pending_delete,
+            require_consent=getattr(request, "method", "GET") not in READ_METHODS,
+        )
 
     dependency.authz_action = action  # read by tests/core/authz/test_matrix.py
     return dependency

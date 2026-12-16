@@ -66,13 +66,16 @@ async def me(claims: Claims = Depends(get_profile_claims)):
     tenants = await service.sign_in(claims)
     # A user may belong to many tenants; capabilities are the tenant-level actions of the role held in each, and
     # projects carries the project-scoped ones so every screen can gate on the same decision the API makes.
-    projects = await service.project_access(claims.subject, [t["id"] for t in tenants])
+    tenant_ids = [t["id"] for t in tenants]
+    projects = await service.project_access(claims.subject, tenant_ids)
+    pending = await service.pending_consents(claims.subject, tenant_ids)
     return Me(
         sub=claims.subject, email=claims.email, email_verified=claims.email_verified, name=claims.display_name,
         tenants=[
             TenantSummary(
                 **dict(t), capabilities=_capabilities(t["role"]),
                 projects=_project_capabilities(t["role"], projects.get(t["id"], [])),
+                pending_consents=pending.get(t["id"], []),
             )
             for t in tenants
         ],

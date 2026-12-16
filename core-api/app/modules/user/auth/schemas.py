@@ -4,11 +4,13 @@ from pydantic import BaseModel, Field
 
 from app.core.authz import Action, TenantRole, TenantStatus
 from app.core.schemas import TenantName, TenantSlug
+from app.modules.user.legal import ConsentAccept, PendingConsent
 
 
 class TenantCreate(BaseModel):
     name: TenantName
     slug: TenantSlug | None = None  # omitted: derived from the name
+    consents: list[ConsentAccept] = Field(min_length=1, max_length=2)
 
 
 class TenantCreated(BaseModel):
@@ -36,6 +38,7 @@ class TenantSummary(BaseModel):
     status: TenantStatus
     capabilities: list[Action] = Field(description="Tenant-level actions the role holds")
     projects: list[ProjectCapabilities] = Field(default_factory=list, description="Every project the caller can see, with what they may do there")
+    pending_consents: list[PendingConsent] = Field(default_factory=list, description="Current legal documents this member has not accepted")
 
 
 class EmailVerificationStatus(BaseModel):
