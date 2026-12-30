@@ -27,5 +27,8 @@ COPY core-api/migrations /migrations
 # The image is the production one; compose and local runs override this (config/*.yaml).
 ENV APP_ENV=prod
 
+# The app needs no root in its container: a remote code execution bug in the API gets an unprivileged user.
+USER 10001
+
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

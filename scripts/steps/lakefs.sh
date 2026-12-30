@@ -10,12 +10,15 @@
 # already-provisioned stack reports what already exists and exits 0, so it
 # is safe to run after every `docker compose up`.
 set -eu
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+[ -f "$ROOT/.env" ] || { echo "missing $ROOT/.env: cp .env.example .env" >&2; exit 1; }
+set -a; . "$ROOT/.env"; set +a
 
 LAKEFS="http://localhost:8000"
 # Must match lakefs.json from scripts/secrets-init.sh — core-api reads its LakeFS
 # credentials from that file, not from env vars.
-ACCESS_KEY="AKIAIOSFODNN7EXAMPLE"
-SECRET_KEY="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+ACCESS_KEY="$LOCAL_S3_ACCESS_KEY"
+SECRET_KEY="$LOCAL_S3_SECRET_KEY"
 # Own bucket rather than the `datasets` one app/object_storage.py manages:
 # LakeFS wants a storage namespace it alone controls.
 BUCKET="lakefs-data"
