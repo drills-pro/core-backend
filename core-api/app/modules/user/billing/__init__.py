@@ -10,7 +10,7 @@ from app.modules.user.billing.constants import (
     price_platform_fee,
     price_usage,
 )
-from app.modules.user.billing.reporter import report_monthly_meter
+from app.modules.user.billing.reporter import report_closed_periods, report_monthly_meter
 from app.modules.user.billing.routes import router
 from app.modules.user.billing.schemas import (
     BillingAccount,
@@ -73,6 +73,7 @@ __all__ = [
     "price_usage",
     "read_billing_summary",
     "record_stripe_event",
+    "report_closed_periods",
     "report_monthly_meter",
     "router",
     "tenant_for_stripe",

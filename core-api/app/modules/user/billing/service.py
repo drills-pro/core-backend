@@ -41,6 +41,7 @@ from app.modules.user.usage import UsageResource, UsageUnit
 _BILLING_UNAVAILABLE_DETAIL = "billing is not configured"
 _BILLING_PROVIDER_ERROR_DETAIL = "billing provider request failed"
 _BILLING_CUSTOMER_MISSING_DETAIL = "start checkout before opening the billing portal"
+_BILLING_ALREADY_SUBSCRIBED_DETAIL = "this workspace already has a subscription; manage it in the billing portal"
 _INVALID_WEBHOOK_DETAIL = "invalid billing webhook event"
 _UNKNOWN_TENANT_DETAIL = "billing webhook does not match a workspace"
 
@@ -226,7 +227,10 @@ def _state_for(event_type: StripeEventType, obj: dict) -> BillingState:
         return BillingState.PAST_DUE
     if event_type in (StripeEventType.INVOICE_PAID, StripeEventType.CHECKOUT_COMPLETED):
         return BillingState.ACTIVE
-    status = obj.get("status")
+    return _state_from_status(obj.get("status"))
+
+
+def _state_from_status(status) -> BillingState:
     if not isinstance(status, str):
         raise _invalid_webhook()
     normalized = status.lower()
@@ -250,6 +254,8 @@ async def create_checkout_session(tenant_id: str) -> CheckoutSession:
     async with TenantConn(tenant_id) as conn:
         account = await ensure_account(conn, tenant_id)
         customer_id = account.stripe_customer_id
+    if account.state in (BillingState.ACTIVE, BillingState.PAST_DUE):  # a second checkout would be a second subscription
+        raise Problem(HTTPStatus.CONFLICT, ProblemCode.BILLING_ALREADY_SUBSCRIBED, _BILLING_ALREADY_SUBSCRIBED_DETAIL)
     try:
         if not customer_id:
             customer_id = await transport.create_customer(tenant_id=tenant_id)
@@ -284,6 +290,9 @@ async def create_portal_session(tenant_id: str) -> PortalSession:
     return PortalSession(url=url)
 
 
+_LIVE_STATE_EVENTS = (StripeEventType.SUBSCRIPTION_UPDATED, StripeEventType.SUBSCRIPTION_DELETED)
+
+
 async def handle_stripe_event(payload: dict) -> WebhookAck:
     try:
         event_type = StripeEventType(str(payload.get("type")))
@@ -302,6 +311,12 @@ async def handle_stripe_event(payload: dict) -> WebhookAck:
     )
     subscription_id = _stripe_id(obj.get("subscription")) or (_stripe_id(obj.get("id")) if is_subscription_object else None)
     state = _state_for(event_type, obj)
+    stamp = datetime.fromtimestamp(int(created), UTC)
+    if subscription_id and event_type in _LIVE_STATE_EVENTS:
+        # Stripe's timestamps have whole seconds and events can arrive late: the subscription as it is now decides,
+        # stamped with the time it was read, so an older event cannot overwrite it.
+        live = await stripe_client.get_transport().get_subscription_status(subscription_id=subscription_id)
+        state, stamp = _state_from_status(live), datetime.now(UTC)
     tenant_id = _metadata_tenant(obj)
     if not tenant_id:
         tenant_id = await tenant_for_stripe(customer_id, subscription_id)
@@ -316,7 +331,7 @@ async def handle_stripe_event(payload: dict) -> WebhookAck:
         tenant_id=tenant_id,
         event_type=event_type,
         state=state,
-        event_created_at=datetime.fromtimestamp(int(created), UTC),
+        event_created_at=stamp,
         stripe_customer_id=customer_id,
         stripe_subscription_id=subscription_id,
         payload=payload,

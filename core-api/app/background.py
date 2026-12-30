@@ -13,6 +13,7 @@ from app.core import job_packages, rate_limit
 from app.core.db import get_pool
 from app.integrations.serve_client import ensure_serving
 from app.modules.admin.job_packages import promote_targets
+from app.modules.user.billing import report_closed_periods
 from app.modules.user.datasets import expire_stale_imports, reconcile_inflight_imports
 from app.modules.user.deployments import (
     process_predictions,
@@ -30,6 +31,7 @@ PURGE_INTERVAL_SECONDS = 3600
 SERVING_ENSURE_INTERVAL_SECONDS = 60
 WEBHOOK_INTERVAL_SECONDS = 5
 PACKAGE_TARGET_INTERVAL_SECONDS = 30  # a smoke takes minutes; a target moves within this of its smoke passing
+BILLING_METER_INTERVAL_SECONDS = 3600  # a closed month's usage is final; an hour is soon enough to report it
 PREDICTION_WORKER_INTERVAL_SECONDS = 1  # background predictions wait at most this long to be picked up (planning/24 Q7)
 
 
@@ -46,6 +48,7 @@ POLLERS = (
     ("job-packages-audit-purge", job_packages.purge_audit, PURGE_INTERVAL_SECONDS),
     ("webhook-dispatch", dispatch_webhooks, WEBHOOK_INTERVAL_SECONDS),
     ("package-targets", promote_targets, PACKAGE_TARGET_INTERVAL_SECONDS),
+    ("billing-meter", report_closed_periods, BILLING_METER_INTERVAL_SECONDS),
 )
 
 

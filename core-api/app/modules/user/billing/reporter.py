@@ -1,7 +1,10 @@
-from datetime import datetime
+import logging
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 
+from app.core.db import get_pool
 from app.core.tenant_conn import TenantConn
+from app.integrations import billing as stripe_client
 from app.integrations.billing import StripeTransport
 from app.modules.user.billing import service
 from app.modules.user.billing.constants import (
@@ -33,6 +36,8 @@ _MARK_FAILED = (
     "WHERE tenant_id = $1 AND meter = $2 AND period_start = $3"
 )
 MAX_ERROR_LENGTH = 500
+_BILLED_TENANTS = "SELECT tenant_id FROM billing_tenants_to_report()"
+logger = logging.getLogger(__name__)
 
 
 def _report_from_row(tenant_id: str, row, sent: bool) -> MeterReport:
@@ -92,4 +97,20 @@ async def report_monthly_meter(
     async with TenantConn(tenant_id) as conn:
         await conn.execute(_MARK_REPORTED, tenant_id, meter.value, period_start, MeterStatus.REPORTED.value)
     return claimed.model_copy(update={"status": MeterStatus.REPORTED})
+
+
+async def report_closed_periods(now: datetime | None = None) -> None:
+    """Report last month's GPU usage for every paying tenant. A month's total is final once it closes, so one report
+    per tenant and month is exact; the ledger makes a retry or a second tick a no-op. Runs as a leader poller."""
+    transport = stripe_client.get_transport()
+    last_day = service.current_period_start(now) - timedelta(days=1)
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        tenants = await conn.fetch(_BILLED_TENANTS)
+    for row in tenants:
+        tenant_id = str(row["tenant_id"])
+        try:
+            await report_monthly_meter(tenant_id, transport, now=datetime.combine(last_day, time(12), tzinfo=UTC))
+        except Exception:  # noqa: BLE001 - one tenant's failure must not stop the others; the ledger holds the error
+            logger.exception("could not report the meter for tenant %s", tenant_id)
 

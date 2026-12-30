@@ -186,6 +186,16 @@ def test_provider_errors_map_to_502(monkeypatch, dev_headers):
     assert (e.value.status_code, e.value.code) == (502, ProblemCode.BILLING_PROVIDER_ERROR)
 
 
+class _LiveSubscription:
+    """Stands in for Stripe's GET /v1/subscriptions: the status the subscription has now."""
+
+    def __init__(self, status):
+        self.status = status
+
+    async def get_subscription_status(self, *, subscription_id):
+        return self.status
+
+
 @pytest.mark.parametrize(
     "event_type,obj,state",
     [
@@ -199,6 +209,7 @@ def test_provider_errors_map_to_502(monkeypatch, dev_headers):
 )
 def test_webhook_events_map_to_billing_states_idempotently(event_type, obj, state, monkeypatch, dev_headers):
     recorded = []
+    monkeypatch.setattr(service.stripe_client, "get_transport", lambda: _LiveSubscription(obj.get("status", "active")))
 
     async def record(conn, event):
         recorded.append(event)
@@ -218,11 +229,33 @@ def test_webhook_events_map_to_billing_states_idempotently(event_type, obj, stat
     assert recorded[-1].tenant_id == TENANT
 
 
+def test_a_subscription_event_is_settled_by_the_subscription_as_it_is_now(monkeypatch, dev_headers):
+    recorded = []
+
+    async def record(conn, event):
+        recorded.append(event)
+        return service.EventResult(event_id=event.event_id, duplicate=False, applied=True)
+
+    monkeypatch.setattr(service, "record_stripe_event", record)
+    monkeypatch.setattr(service.stripe_client, "get_transport", lambda: _LiveSubscription("active"))
+    patch_tenant_conn(monkeypatch, FakeConn(), service)
+    payload = {
+        "id": "evt_late",
+        "type": "customer.subscription.deleted",
+        "created": 1700000000,
+        "data": {"object": {"id": "sub_1", "customer": "cus_1", "status": "canceled", "metadata": {"tenant_id": TENANT}}},
+    }
+    asyncio.run(service.handle_stripe_event(payload))
+    # the late deleted event finds the subscription active again: active wins, stamped with when it was read, not created
+    assert recorded[-1].state == BillingState.ACTIVE and recorded[-1].event_created_at.year > 2023
+
+
 def test_duplicate_event_and_out_of_order_event_are_reported_as_not_applied(monkeypatch, dev_headers):
     async def record(conn, event):
         return service.EventResult(event_id=event.event_id, duplicate=True, applied=False)
 
     monkeypatch.setattr(service, "record_stripe_event", record)
+    monkeypatch.setattr(service.stripe_client, "get_transport", lambda: _LiveSubscription("canceled"))
     patch_tenant_conn(monkeypatch, FakeConn(), service)
     payload = {
         "id": "evt_dup",

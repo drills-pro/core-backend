@@ -52,6 +52,8 @@ class StripeTransport(Protocol):
 
     async def create_portal_session(self, *, customer_id: str, return_url: str) -> str: ...
 
+    async def get_subscription_status(self, *, subscription_id: str) -> str: ...
+
 
 def _stripe_secrets() -> dict:
     try:
@@ -110,6 +112,9 @@ class HttpStripeTransport:
         self._http_transport = http_transport
 
     async def _post(self, path: str, data: dict[str, str], *, idempotency_key: str | None = None) -> dict:
+        return await self._send("POST", path, data=data, idempotency_key=idempotency_key)
+
+    async def _send(self, method: str, path: str, *, data: dict[str, str] | None = None, idempotency_key: str | None = None) -> dict:
         key = str(_stripe_secrets().get(STRIPE_SECRET_KEY_FIELD, ""))
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/x-www-form-urlencoded"}
         if idempotency_key:
@@ -120,7 +125,7 @@ class HttpStripeTransport:
                 timeout=settings.billing.timeout_seconds,
                 transport=self._http_transport,
             ) as client:
-                response = await client.post(path, data=data, headers=headers)
+                response = await client.request(method, path, data=data, headers=headers)
         except httpx.HTTPError as e:
             raise StripeError("Stripe request failed") from e
         if response.status_code >= 400:
@@ -132,6 +137,13 @@ class HttpStripeTransport:
         if not isinstance(body, dict):
             raise StripeError("Stripe returned an unexpected response")
         return body
+
+    async def get_subscription_status(self, *, subscription_id: str) -> str:
+        body = await self._send("GET", f"/v1/subscriptions/{subscription_id}")
+        status = body.get("status")
+        if not isinstance(status, str) or not status:
+            raise StripeError("Stripe response did not include a subscription status")
+        return status
 
     @staticmethod
     def _url(body: dict) -> str:

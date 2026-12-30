@@ -53,6 +53,7 @@ class ProblemCode(StrEnum):
     BILLING_UNAVAILABLE = "billing_unavailable"
     BILLING_PROVIDER_ERROR = "billing_provider_error"
     BILLING_CUSTOMER_MISSING = "billing_customer_missing"
+    BILLING_ALREADY_SUBSCRIBED = "billing_already_subscribed"
     INVALID_SIGNATURE = "invalid_signature"
     INVALID_WEBHOOK = "invalid_webhook"
     UNKNOWN_TENANT = "unknown_tenant"
