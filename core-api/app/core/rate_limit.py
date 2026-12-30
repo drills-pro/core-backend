@@ -25,6 +25,21 @@ async def check(key: str, limit_per_minute: int) -> bool:
     return count <= limit_per_minute
 
 
+async def check_many(keys_and_limits: list[tuple[str, int]]) -> list[bool]:
+    """check() for several counters in one statement: one answer per entry, in order."""
+    window = int(time.time() // 60)
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "INSERT INTO rate_limits (key, minute, count) SELECT k, $2, 1 FROM unnest($1::text[]) AS k "
+            "ON CONFLICT (key, minute) DO UPDATE SET count = rate_limits.count + 1 RETURNING key, count",
+            [key for key, _ in keys_and_limits],
+            window,
+        )
+    counts = {row["key"]: row["count"] for row in rows}
+    return [counts[key] <= limit for key, limit in keys_and_limits]
+
+
 async def purge() -> None:
     """Poller: drop windows nobody will read again."""
     pool = await get_pool()

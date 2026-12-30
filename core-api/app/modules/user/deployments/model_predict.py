@@ -95,12 +95,24 @@ def serve_problem(e: predict_path.ServeFailed) -> Problem:
     return Problem(HTTPStatus.BAD_GATEWAY, ProblemCode.UPSTREAM_ERROR, UPSTREAM_ERROR_DETAIL)
 
 
+def _limit_problem(limit: int, subject: str) -> Problem:
+    """429 with the seconds left in the current fixed one-minute window (when the count starts again)."""
+    problem = Problem(HTTPStatus.TOO_MANY_REQUESTS, ProblemCode.RATE_LIMITED, f"rate limit exceeded ({limit}/min for {subject})")
+    problem.headers = {RETRY_AFTER_HEADER: str(RATE_LIMIT_WINDOW_SECONDS - int(time.time()) % RATE_LIMIT_WINDOW_SECONDS)}
+    return problem
+
+
 async def _rate_limited(key: str, limit: int, subject: str) -> None:
-    """429 with the seconds left in the current fixed one-minute window (when the count starts again) once `key` is over `limit`."""
     if not await rate_limit.check(key, limit):
-        problem = Problem(HTTPStatus.TOO_MANY_REQUESTS, ProblemCode.RATE_LIMITED, f"rate limit exceeded ({limit}/min for {subject})")
-        problem.headers = {RETRY_AFTER_HEADER: str(RATE_LIMIT_WINDOW_SECONDS - int(time.time()) % RATE_LIMIT_WINDOW_SECONDS)}
-        raise problem
+        raise _limit_problem(limit, subject)
+
+
+async def _rate_limited_together(counters: list[tuple[str, int, str]]) -> None:
+    """The plan and the model counted in one write; the first one over its limit is the 429."""
+    answers = await rate_limit.check_many([(key, limit) for key, limit, _ in counters])
+    for allowed, (_, limit, subject) in zip(answers, counters):
+        if not allowed:
+            raise _limit_problem(limit, subject)
 
 
 async def serve_call(tenant_id: str, project_id: uuid.UUID, d, input_, size: int, max_inflight: int) -> tuple[object, float]:
@@ -236,8 +248,10 @@ async def predict(
     # The lower of the key's and the plan's limit: each counted on its own, the key first so a key over its limit does not use up the plan's.
     if ctx.rate_limit_per_minute is not None:
         await _rate_limited(KEY_RATE_LIMIT_KEY.format(ctx.key_id), ctx.rate_limit_per_minute, "this key")
-    await _rate_limited(PLAN_RATE_LIMIT_KEY.format(ctx.tenant_id), plan_limit, "this plan")
-    await _rate_limited(str(row["id"]), row["rate_limit_per_minute"], "this model")
+    await _rate_limited_together([
+        (PLAN_RATE_LIMIT_KEY.format(ctx.tenant_id), plan_limit, "this plan"),
+        (str(row["id"]), row["rate_limit_per_minute"], "this model"),
+    ])
 
     if idempotency_key is not None:
         hashed = request_hash(request, row["id"])

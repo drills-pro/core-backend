@@ -86,6 +86,11 @@ def build(monkeypatch):
     state.answer = lambda *a: (serve_client.Prediction(predictions=[{"label": "cat"}], cold_load=False), 12.5)
     monkeypatch.setattr(model_predict.plan_limits, "predict_limits", predict_limits)
     monkeypatch.setattr(model_predict.rate_limit, "check", check)
+
+    async def check_many(pairs):
+        return [await check(key, limit) for key, limit in pairs]
+
+    monkeypatch.setattr(model_predict.rate_limit, "check_many", check_many)
     monkeypatch.setattr(model_predict, "get_plan_tier", plan_tier)
     monkeypatch.setattr(model_predict, "record_usage", record_usage)
     monkeypatch.setattr(store, "record_usage", record_usage)
