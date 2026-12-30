@@ -27,6 +27,7 @@ class ProblemCode(StrEnum):
     TOO_MANY_ATTEMPTS = "too_many_attempts"
     SLUG_TAKEN = "slug_taken"
     REQUEST_IN_PROGRESS = "request_in_progress"  # the same Idempotency-Key is still being served
+    IDEMPOTENCY_MISMATCH = "idempotency_mismatch"  # the Idempotency-Key was used for a different workspace name
     EMAIL_ALREADY_VERIFIED = "email_already_verified"  # the caller's token predates the verification: sign in again
     NO_EMAIL = "no_email"  # the identity has no address to verify
     IDENTITY_UNAVAILABLE = "identity_unavailable"  # Zitadel did not answer

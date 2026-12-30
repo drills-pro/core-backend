@@ -66,12 +66,17 @@ async def project_access(user_sub: str, tenant_ids: list[uuid.UUID]) -> dict[uui
     return by_tenant
 
 
-async def find_created(user_sub: str, idempotency_key: str) -> TenantCreated | None:
-    """The tenant an earlier request with this key created, so a retry gets the first answer."""
+async def find_created(user_sub: str, idempotency_key: str, name: str) -> TenantCreated | None:
+    """The tenant an earlier request with this key created, so a retry gets the first answer. A key reused for another
+    name is refused: the first answer is for a different request."""
     async with (await get_pool()).acquire() as conn:
         key_row = await conn.fetchrow(_REPLAY, user_sub, idempotency_key)
         ref = None if key_row is None else await get_ref(conn, key_row["new_tenant"])
-    return None if ref is None else TenantCreated(id=ref.id, name=ref.name, slug=ref.slug)
+    if ref is None:
+        return None
+    if ref.name != name:
+        raise Problem(HTTPStatus.CONFLICT, ProblemCode.IDEMPOTENCY_MISMATCH, "this Idempotency-Key was used for another workspace name")
+    return TenantCreated(id=ref.id, name=ref.name, slug=ref.slug)
 
 
 async def slug_available(slug: str) -> bool:
@@ -114,7 +119,11 @@ async def create_tenant(claims: Claims, body: TenantCreate, idempotency_key: str
     except asyncpg.UniqueViolationError as error:
         if error.constraint_name == TENANT_SLUG_CONSTRAINT:
             raise Problem(HTTPStatus.CONFLICT, ProblemCode.SLUG_TAKEN, "slug already taken") from None
-        raise Problem(HTTPStatus.CONFLICT, ProblemCode.REQUEST_IN_PROGRESS, "request in progress, retry") from None  # same key in flight
+        # The same key won a moment earlier (the winner has committed by now): answer with its tenant, not "in progress".
+        replayed = await find_created(claims.subject, idempotency_key, body.name)
+        if replayed is not None:
+            return replayed
+        raise Problem(HTTPStatus.CONFLICT, ProblemCode.REQUEST_IN_PROGRESS, "request in progress, retry") from None
     return TenantCreated(id=tenant_id, name=body.name, slug=created_slug)
 
 

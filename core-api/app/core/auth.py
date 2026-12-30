@@ -212,8 +212,8 @@ async def _userinfo(claims: Claims) -> tuple[UserinfoResult, dict | None]:
     except (httpx.HTTPError, OSError):
         logger.warning("zitadel userinfo failed for sub %s", claims.subject, exc_info=True)
         return UserinfoResult.FAILED, None
-    if len(_userinfo_cache) > 1000:
-        _userinfo_cache.clear()  # ponytail: crude bound; an LRU if this ever matters
+    if len(_userinfo_cache) >= 1000:
+        _userinfo_cache.pop(next(iter(_userinfo_cache)))  # shortcut: oldest entry out first, not least recently used; LRU if hit rate drops
     info = resp.json()
     _userinfo_cache[claims.token] = (now + _USERINFO_TTL, info)
     return UserinfoResult.FETCHED, info

@@ -114,7 +114,7 @@ async def create_tenant(
     """Tenant, owner membership and Default team in one transaction: nothing outside Postgres to undo."""
     if not claims.email_verified:
         raise Problem(HTTPStatus.FORBIDDEN, ProblemCode.EMAIL_NOT_VERIFIED, "verify your email before creating a tenant")
-    replay = await service.find_created(claims.subject, idempotency_key)  # costs no rate-limit budget
+    replay = await service.find_created(claims.subject, idempotency_key, body.name)  # costs no rate-limit budget
     if replay is not None:
         return replay
     if not (

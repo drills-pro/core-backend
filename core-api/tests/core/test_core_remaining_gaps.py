@@ -29,15 +29,16 @@ def test_an_unset_project_id_fails_closed_with_a_500(monkeypatch):
     assert (err.value.status_code, err.value.code) == (500, "auth_not_configured")
 
 
-def test_the_userinfo_cache_is_emptied_before_it_outgrows_its_bound(monkeypatch):
-    stale = {f"tok-{i}": (float("inf"), {"email": "old"}) for i in range(1001)}
-    monkeypatch.setattr(auth, "_userinfo_cache", stale)
+def test_the_userinfo_cache_evicts_its_oldest_entry_at_the_bound(monkeypatch):
+    full = {f"tok-{i}": (float("inf"), {"email": "old"}) for i in range(1000)}
+    monkeypatch.setattr(auth, "_userinfo_cache", full)
     real = httpx.AsyncClient
     monkeypatch.setattr(auth.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(
         lambda request: httpx.Response(200, json={"email": "a@b.co"})), **kw))
     claims = asyncio.run(auth.get_profile_claims(auth.Claims({"sub": SUB}, "fresh")))
     assert claims.email == "a@b.co"
-    assert list(auth._userinfo_cache) == ["fresh"]
+    assert len(auth._userinfo_cache) == 1000
+    assert "tok-0" not in auth._userinfo_cache and "fresh" in auth._userinfo_cache
 
 
 # --- tenancy ------------------------------------------------------------------------------------------------------
