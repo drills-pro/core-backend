@@ -32,6 +32,12 @@ def test_merge_detects_label_case_clash_with_base_and_merges_categories_by_name(
     assert not rep.failed and compute_stats(merged, OBJECT_DETECTION, None, 0)["classes"] == {"cat": 2}
 
 
+def test_csv_reimport_adds_no_duplicate_rows():
+    t, _ = table("a,y\n1,x\n2,z\n")
+    same, rep = {"columns": t.schema["columns"]}, Report()
+    assert merge_tables(same, list(t.rows), t, rep) == list(t.rows) and not rep.failed
+
+
 def test_csv_merge_requires_identical_schema():
     t, _ = table("a,y\n1,x\n2,z\n")
     same, rep = {"columns": t.schema["columns"]}, Report()

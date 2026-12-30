@@ -61,7 +61,7 @@ def test_detection_zip_is_routed_to_the_coco_reader(fake_parquet):
 
 def test_merges_with_the_base_index_and_skips_duplicates(fake_parquet, monkeypatch):
     base = [image_row("cat/1.jpg", JPG, "cat", None, None), image_row("bird/9.jpg", JPG, "bird", None, None)]
-    monkeypatch.setattr("ray_jobs.merge.http_get", lambda url: json.dumps(base).encode())
+    monkeypatch.setattr("ray_jobs.merge.http_get", lambda url, max_bytes=None: json.dumps(base).encode())
     store = FakeStore(zip_bytes({"cat/1.jpg": JPG, "dog/2.png": PNG}))
     rep = run_images(params(IMAGE_CLASSIFICATION, base={"index_url": "http://base/index"}), store)
     assert not rep.failed
@@ -72,7 +72,7 @@ def test_merges_with_the_base_index_and_skips_duplicates(fake_parquet, monkeypat
 
 
 def test_base_conflict_writes_no_index(fake_parquet, monkeypatch):
-    monkeypatch.setattr("ray_jobs.merge.http_get", lambda url: json.dumps([image_row("cat/1.jpg", PNG, "cat", None, None)]).encode())
+    monkeypatch.setattr("ray_jobs.merge.http_get", lambda url, max_bytes=None: json.dumps([image_row("cat/1.jpg", PNG, "cat", None, None)]).encode())
     store = FakeStore(zip_bytes({"cat/1.jpg": JPG}))
     rep = run_images(params(IMAGE_CLASSIFICATION, base={"index_url": "http://base/index"}), store)
     assert codes(rep) == [Code.MERGE_CONFLICT] and "out/index.parquet" not in store.puts
@@ -128,7 +128,7 @@ def test_csv_success_and_merge_with_a_base(fake_parquet, monkeypatch):
 
     base = {"data_url": "http://b/data", "schema_url": "http://b/schema"}
     base_rows = [{"a": 0, "b": None, "label": "q", "split": None}]
-    monkeypatch.setattr("ray_jobs.merge.http_get", lambda url: json.dumps(schema if url.endswith("schema") else base_rows).encode())
+    monkeypatch.setattr("ray_jobs.merge.http_get", lambda url, max_bytes=None: json.dumps(schema if url.endswith("schema") else base_rows).encode())
     store = FakeStore(b"a,b,y\n1,,x\n2,,z\n")
     rep = run_csv(params(TABULAR_CLASSIFICATION, target="y", base=base), store)
     assert not rep.failed and len(json.loads(store.puts["out/data.parquet"])) == 3

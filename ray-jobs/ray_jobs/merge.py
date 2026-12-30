@@ -39,15 +39,19 @@ def merge_schema(base: dict | None, new: dict, report: Report) -> bool:
 
 
 def merge_tables(base_schema: dict | None, base_rows: list[dict], table: Table, report: Report) -> list[dict] | None:
-    # ponytail: tabular rows are appended, never de-duplicated; add row hashing if repeated rows matter.
+    """Appends the new rows, skipping any row that is already in the base (a re-import adds nothing)."""
     if not merge_schema(base_schema, table.schema, report):
         return None
-    return base_rows + table.rows
+    seen = {json.dumps(r, sort_keys=True, default=str) for r in base_rows}
+    return base_rows + [r for r in table.rows if json.dumps(r, sort_keys=True, default=str) not in seen]
+
+
+MAX_BASE_BYTES = 2 * 1024**3  # the previous version is read whole into memory; a bigger one is refused, not loaded
 
 
 def load_base(params: dict, report: Report) -> tuple[Any, dict | None]:
     base = params.get(Param.BASE)
     if not base:
         return None, None
-    schema = json.loads(http_get(base[Param.SCHEMA_URL])) if base.get(Param.SCHEMA_URL) else None
-    return read_parquet(http_get(base.get(Param.INDEX_URL) or base[Param.DATA_URL])), schema
+    schema = json.loads(http_get(base[Param.SCHEMA_URL], MAX_BASE_BYTES)) if base.get(Param.SCHEMA_URL) else None
+    return read_parquet(http_get(base.get(Param.INDEX_URL) or base[Param.DATA_URL], MAX_BASE_BYTES)), schema
