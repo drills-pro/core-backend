@@ -1,4 +1,4 @@
-import { UserManager } from 'oidc-client-ts';
+import { InMemoryWebStorage, UserManager, WebStorageStateStore } from 'oidc-client-ts';
 import { cfg } from '@/config';
 
 // Zitadel hosted login, as in customer-frontend. The `:aud` scope puts the project in the token's audience (core-api
@@ -10,6 +10,8 @@ export const manager = new UserManager({
   post_logout_redirect_uri: `${location.origin}/login`,
   response_type: 'code',
   scope: `openid profile email urn:zitadel:iam:org:project:id:${cfg.projectId}:aud urn:zitadel:iam:org:projects:roles`,
+  // Tokens stay in memory: a script injected into the page cannot read them from session storage. A reload signs in again.
+  userStore: new WebStorageStateStore({ store: new InMemoryWebStorage() }),
   automaticSilentRenew: false, // ponytail: a 401 sends you back to login; add offline_access + renew if that annoys.
 });
 
