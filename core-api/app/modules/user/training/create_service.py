@@ -49,6 +49,12 @@ _GPU_SECONDS_USED = (
     "AND occurred_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' "
     "AND occurred_at < (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month') AT TIME ZONE 'UTC'"
 )
+# GPU seconds an in-flight run may still use, at its full runtime allowance: not settled yet, so not in usage_events.
+_GPU_SECONDS_RESERVED = (
+    "SELECT COALESCE(SUM((spec->'resources'->>'max_runtime_s')::numeric * (spec->'resources'->>'gpu')::numeric), 0) "
+    "FROM training_runs WHERE tenant_id = $1 AND status = ANY($2::text[]) "
+    "AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+)
 _CAP = Cap(TRAINING_LOCK_PREFIX, _INFLIGHT_COUNT, plan_limits.max_training_runs, ProblemCode.TOO_MANY_RUNS, TOO_MANY_RUNS_DETAIL)
 _INSERT = (
     "INSERT INTO training_runs (id, tenant_id, project_id, idempotency_key, ray_job_id, mlflow_run_id, dataset_ref, "
@@ -98,6 +104,7 @@ async def _admit_gpu(conn, tenant_id: str, spec):
         return spec
     included = Decimal(plan.gpu_minutes.included_gpu_minutes_per_month * SECONDS_PER_MINUTE)
     used = Decimal(str(await conn.fetchval(_GPU_SECONDS_USED, tenant_id, UsageResource.TRAINING, UsageUnit.GPU_SECONDS)))
+    used += Decimal(str(await conn.fetchval(_GPU_SECONDS_RESERVED, tenant_id, _INFLIGHT_STATUSES)))
     allowed_s = int((included - used) / gpu)
     if allowed_s < 1:
         raise Problem(HTTPStatus.PAYMENT_REQUIRED, ProblemCode.QUOTA_EXHAUSTED, QUOTA_EXHAUSTED_DETAIL)

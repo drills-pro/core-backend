@@ -406,6 +406,7 @@ def free_conn(monkeypatch, used_seconds, **conn_kw):
     conn = make_conn(monkeypatch, **conn_kw)
     conn.rows["FROM plan_limits"] = plan_row(plan_tier="free", gpu_minutes={"included_gpu_minutes_per_month": 100})
     conn.vals["SUM(quantity)"] = used_seconds
+    conn.vals["max_runtime_s"] = 0  # no run is in flight this month
     return conn
 
 
@@ -837,3 +838,12 @@ def test_a_submit_failure_still_fails_the_run_when_stopping_the_job_and_closing_
     with pytest.raises(Problem) as err:
         create()
     assert (err.value.status_code, err.value.code) == (503, ProblemCode.START_FAILED) and gw.spec is not None
+
+
+def test_an_in_flight_run_holds_its_gpu_allowance_until_it_settles(monkeypatch):
+    gw = Gateway(monkeypatch)
+    conn = free_conn(monkeypatch, 0)
+    conn.vals["max_runtime_s"] = 6000  # a run in flight with the whole 100 minutes as its allowance
+    with pytest.raises(Problem) as err:
+        create()
+    assert err.value.code == ProblemCode.QUOTA_EXHAUSTED and gw.spec is None
